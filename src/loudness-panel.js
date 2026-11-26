@@ -35,6 +35,10 @@ export function optionalNumber(text) {
   return Number.isFinite(value) ? value : null;
 }
 
+function measuringLine(percent) {
+  return `Measuring the loudness: ${percent}%`;
+}
+
 function levelsSummary(levels) {
   return `Integrated ${levels.integratedLufs.toFixed(1)} LUFS, `
     + `Leq(m) ${levels.leqMDb.toFixed(1)} dB, `
@@ -183,7 +187,7 @@ export function initLoudnessPanel({ measureSound, soundMissing }) {
           stepsSoFar.push(progress.text);
           fields.steps.textContent = stepsSoFar.join(", ");
         } else {
-          fields.source.textContent = `Measuring the loudness: ${progress.percent}%`;
+          fields.source.textContent = measuringLine(progress.percent);
         }
       });
       fields.source.textContent = sourceLine(lastMeasurement);
@@ -219,4 +223,26 @@ export function initLoudnessPanel({ measureSound, soundMissing }) {
   fields.chart.addEventListener("mouseleave", hideCursor);
   fields.target.addEventListener("input", refreshGainToTarget);
   fields.gain.addEventListener("input", markDeliveredStale);
+}
+
+// measureSoundFile(path, onPercent) resolves to postkit's SoundLevels for one file
+export function initLoudnessToolPanel({ measureSoundFile }) {
+  const input = document.getElementById("loud-input");
+  const measure = document.getElementById("loud-measure");
+  const results = document.getElementById("loud-results");
+  measure.addEventListener("click", async () => {
+    results.classList.add("visible");
+    results.textContent = measuringLine(0);
+    measure.disabled = true;
+    try {
+      const levels = await measureSoundFile(input.value, (percent) => {
+        results.textContent = measuringLine(percent);
+      });
+      results.textContent = levelsSummary(levels);
+    } catch (e) {
+      results.textContent = String(e);
+    } finally {
+      measure.disabled = false;
+    }
+  });
 }

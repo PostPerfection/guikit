@@ -656,6 +656,13 @@ postkit `SoundMeasurementProgress` to `onProgress`, usually through a tauri
 and the source line shows the percent of the reading done. `soundMissing`
 returns the sentence to show when there is no sound to measure, or null.
 
+`initLoudnessToolPanel({ measureSoundFile })` runs the Tools loudness panel,
+with the elements `loud-input`, `loud-measure` and `loud-results`.
+`measureSoundFile(path, onPercent)` usually invokes `measure_sound_file` from
+`sound_file_levels.rs` with a tauri `Channel`, which reads a WAV or a PCM MXF
+once and returns postkit's `SoundLevels`. The results box shows the percent read
+while it runs, then the integrated loudness, Leq(m), true peak and range.
+
 The chart draws the mix's short-term loudness in the text colour and, under
 it, a checkbox for Mix and one for each channel that is not silent all the way
 through. A ticked channel draws its own curve in `--channel-colour-1` to

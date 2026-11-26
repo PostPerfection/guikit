@@ -11,6 +11,7 @@ import {
   curvePickerHtml,
   deliveredChart,
   initLoudnessPanel,
+  initLoudnessToolPanel,
 } from '../src/loudness-panel.js';
 
 const levels = {
@@ -125,6 +126,7 @@ function fakeElement() {
     innerHTML: '',
     value: '',
     disabled: false,
+    classList: { add: () => {} },
     addEventListener: (type, listener) => listeners.set(type, listener),
     fire: (type) => listeners.get(type)({}),
   };
@@ -167,5 +169,37 @@ test('the panel shows each finished step and the percent read while measuring', 
   await clicked;
   assert.match(elements.get('prop-loudness-source').textContent, /^Source: Integrated -27.3 LUFS/);
   assert.equal(elements.get('prop-measure-sound').disabled, false);
+  delete globalThis.document;
+});
+
+test('the tools panel shows the percent read and then the levels of the file', async () => {
+  const elements = new Map();
+  globalThis.document = {
+    getElementById: (id) => {
+      if (!elements.has(id)) elements.set(id, fakeElement());
+      return elements.get(id);
+    },
+  };
+  elements.set('loud-input', { ...fakeElement(), value: '/sound/mix.wav' });
+  const measuredPaths = [];
+  const shownWhileMeasuring = [];
+  let finishMeasuring;
+  initLoudnessToolPanel({
+    measureSoundFile: (path, onPercent) => new Promise((resolve) => {
+      measuredPaths.push(path);
+      shownWhileMeasuring.push(elements.get('loud-results').textContent);
+      onPercent(42);
+      shownWhileMeasuring.push(elements.get('loud-results').textContent);
+      finishMeasuring = () => resolve(levels);
+    }),
+  });
+  const clicked = elements.get('loud-measure').fire('click');
+  assert.deepEqual(measuredPaths, ['/sound/mix.wav']);
+  assert.deepEqual(shownWhileMeasuring, ['Measuring the loudness: 0%', 'Measuring the loudness: 42%']);
+  assert.equal(elements.get('loud-measure').disabled, true);
+  finishMeasuring();
+  await clicked;
+  assert.equal(elements.get('loud-results').textContent, 'Integrated -27.3 LUFS, Leq(m) 71.4 dB, true peak -1.96 dBTP, range 19.2 LU');
+  assert.equal(elements.get('loud-measure').disabled, false);
   delete globalThis.document;
 });
