@@ -649,9 +649,12 @@ the app's own file dialog. Both are followed by `refreshKeys()`, also exported.
 reads these elements by id: `prop-loudness` (the target, `lufs=-23` or
 `leqm=85`), `prop-measure-sound`, `prop-gain-to-target`, `prop-audio-gain`,
 `prop-loudness-source`, `prop-loudness-delivered`, `prop-loudness-steps`,
-`prop-loudness-chart` and `prop-loudness-curves`. `measureSound` is an async
-function returning postkit's `SoundMeasurement`. `soundMissing` returns the
-sentence to show when there is no sound to measure, or null.
+`prop-loudness-chart` and `prop-loudness-curves`. `measureSound(onProgress)` is
+an async function returning postkit's `SoundMeasurement`, and it passes each
+postkit `SoundMeasurementProgress` to `onProgress`, usually through a tauri
+`Channel`. While it runs, the steps line lists each finished step on the sound
+and the source line shows the percent of the reading done. `soundMissing`
+returns the sentence to show when there is no sound to measure, or null.
 
 The chart draws the mix's short-term loudness in the text colour and, under
 it, a checkbox for Mix and one for each channel that is not silent all the way

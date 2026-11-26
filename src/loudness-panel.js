@@ -121,7 +121,7 @@ function loudnessPanelFields() {
   };
 }
 
-// measureSound resolves to a postkit SoundMeasurement, soundMissing returns why there is nothing to measure or null
+// measureSound(onProgress) resolves to a postkit SoundMeasurement, onProgress gets each SoundMeasurementProgress, soundMissing returns why there is nothing to measure or null
 export function initLoudnessPanel({ measureSound, soundMissing }) {
   const fields = loudnessPanelFields();
   let lastMeasurement = null;
@@ -167,7 +167,7 @@ export function initLoudnessPanel({ measureSound, soundMissing }) {
 
   fields.measure.addEventListener("click", async () => {
     const missing = soundMissing();
-    fields.source.textContent = missing ?? "Measuring…";
+    fields.source.textContent = missing ?? "Preparing the sound…";
     fields.delivered.textContent = "";
     fields.steps.textContent = "";
     fields.chart.innerHTML = "";
@@ -177,7 +177,15 @@ export function initLoudnessPanel({ measureSound, soundMissing }) {
     if (missing) return;
     fields.measure.disabled = true;
     try {
-      lastMeasurement = await measureSound();
+      const stepsSoFar = [];
+      lastMeasurement = await measureSound((progress) => {
+        if (progress.kind === "step") {
+          stepsSoFar.push(progress.text);
+          fields.steps.textContent = stepsSoFar.join(", ");
+        } else {
+          fields.source.textContent = `Measuring the loudness: ${progress.percent}%`;
+        }
+      });
       fields.source.textContent = sourceLine(lastMeasurement);
       fields.delivered.textContent = deliveredLine(lastMeasurement);
       fields.steps.textContent = measurementSteps(lastMeasurement);

@@ -10,6 +10,7 @@ import {
   channelChoices,
   curvePickerHtml,
   deliveredChart,
+  initLoudnessPanel,
 } from '../src/loudness-panel.js';
 
 const levels = {
@@ -115,4 +116,56 @@ test('the chart draws the ticked channels by their colour', () => {
   const drawn = [...svg.matchAll(/data-channel="(\d+)" style="stroke: var\(--channel-colour-(\d)\)"/g)].map((match) => [match[1], match[2]]);
   assert.deepEqual(drawn, [['1', '2'], ['4', '4']]);
   assert.doesNotMatch(svg, /loudness-chart-curve/);
+});
+
+function fakeElement() {
+  const listeners = new Map();
+  return {
+    textContent: '',
+    innerHTML: '',
+    value: '',
+    disabled: false,
+    addEventListener: (type, listener) => listeners.set(type, listener),
+    fire: (type) => listeners.get(type)({}),
+  };
+}
+
+test('the panel shows each finished step and the percent read while measuring', async () => {
+  const elements = new Map();
+  globalThis.document = {
+    getElementById: (id) => {
+      if (!elements.has(id)) elements.set(id, fakeElement());
+      return elements.get(id);
+    },
+  };
+  const shownWhileMeasuring = [];
+  let finishMeasuring;
+  initLoudnessPanel({
+    measureSound: (onProgress) => new Promise((resolve) => {
+      const shown = () => shownWhileMeasuring.push([
+        elements.get('prop-loudness-source').textContent,
+        elements.get('prop-loudness-steps').textContent,
+      ]);
+      shown();
+      onProgress({ kind: 'step', text: 'Upmixed to 5.1' });
+      onProgress({ kind: 'step', text: 'Applied gain/fades' });
+      shown();
+      onProgress({ kind: 'measuring', percent: 42 });
+      shown();
+      finishMeasuring = () => resolve(measuredChannels([]));
+    }),
+    soundMissing: () => null,
+  });
+  const clicked = elements.get('prop-measure-sound').fire('click');
+  assert.deepEqual(shownWhileMeasuring, [
+    ['Preparing the sound…', ''],
+    ['Preparing the sound…', 'Upmixed to 5.1, Applied gain/fades'],
+    ['Measuring the loudness: 42%', 'Upmixed to 5.1, Applied gain/fades'],
+  ]);
+  assert.equal(elements.get('prop-measure-sound').disabled, true);
+  finishMeasuring();
+  await clicked;
+  assert.match(elements.get('prop-loudness-source').textContent, /^Source: Integrated -27.3 LUFS/);
+  assert.equal(elements.get('prop-measure-sound').disabled, false);
+  delete globalThis.document;
 });
