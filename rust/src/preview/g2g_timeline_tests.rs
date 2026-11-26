@@ -161,3 +161,50 @@ fn a_held_still_on_layer_0_renders_and_plays_on_g2g_before_the_clip_after_it() {
         assert_eq!(metadata["timeline_clip_index"], clip_index, "{metadata}");
     }
 }
+
+fn rewrite_as_ffv1(path: &std::path::Path) {
+    let output = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=1920x1080:rate=24:duration=1")
+        .args(["-frames:v", "24", "-c:v", "ffv1"])
+        .arg(path)
+        .output()
+        .expect("ffmpeg");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_g2g_timeline_of_ffv1_clips_lasts_as_long_as_its_clips() {
+    let directory = tempfile::tempdir().unwrap();
+    let timeline = two_clips(
+        directory.path(),
+        SoundTrack::Override(tone(directory.path())),
+    );
+    for clip in &timeline.clips {
+        rewrite_as_ffv1(&clip.picture);
+    }
+    let player = Player::new_on_g2g().unwrap();
+    let state = overlay_state(PreviewOverlays::default());
+
+    load_timeline(
+        &player,
+        &state,
+        timeline,
+        None,
+        PlayState::Playing,
+        directory.path(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let duration = duration_once_read(&player);
+    assert!(
+        (duration - TIMELINE_SECONDS).abs() < FRAME_SECONDS,
+        "g2g plays the timeline for {duration}s"
+    );
+    play_past(&player, INTO_THE_SECOND_CLIP_SECONDS);
+    assert_eq!(metadata(&player, &state)["timeline_clip_index"], 1);
+}
