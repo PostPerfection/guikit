@@ -18,6 +18,7 @@ Shared code for the PostPerfection wizard GUIs, frontend and native.
 - `src/preview-resize.js`: the drag handle that sets the preview's picture height
 - `src/preview-target.js`: what the Preview button plays, the asset or package last picked, else the package the last build wrote, and whether the button is on
 - `src/loudness-panel.js` and `src/loudness-chart.js`: the Measure button, the levels it reads and the short-term loudness and true peak chart in a wizard's Audio fieldset
+- `src/sidecar-progress.js`: the percent a wizard CLI prints under `--progress`, read off its stderr while the command runs
 - `src/audio-map-matrix.js`: the channel mapping grid, one row per source channel and its lanes wrapped six to a line
 - `src/base.css`: the shared stylesheet
 - `rust/`: the `guikit` crate, holding the native side of the preview
@@ -673,6 +674,16 @@ peaks adds a dashed line per ticked channel with its true peak in dBTP for each
 100 ms, on the same axis, which shows a transient or the LFE that loudness
 weighting hides. Pointing at the chart draws a cursor and writes the time and
 the value of every drawn curve under the chart.
+
+## CLI progress
+
+A wizard CLI run with `--progress` prints `progress <stage> <done> <total>` to
+stderr, one line per whole percent, through postkit's `ProgressLines`. The
+stages are hashes, frames, copy, encode, transcode and burnin.
+`runWithProgress(command, onProgress)` from `sidecar-progress.js` takes a tauri
+shell `Command`, passes `{ percent, text }` for each progress line to
+`onProgress`, and resolves to `{ code, stdout, stderr }` with the progress lines
+left out.
 
 ## Project files
 
