@@ -492,7 +492,7 @@ function wholeTimelineSpan(assetId, clearAction) {
 
 function clearSpanButton(action, clipIndex) {
   const clipAttribute = clipIndex === null ? '' : ` data-target-clip="${clipIndex}"`;
-  return `<button class="timeline-editor-span-clear" type="button" data-action="${action}"${clipAttribute} title="Take off">✕</button>`;
+  return `<button class="timeline-editor-span-clear" type="button" data-action="${action}"${clipAttribute} title="Remove from timeline" aria-label="Remove from timeline">✕</button>`;
 }
 
 function spanStyle(start, length, total) {
@@ -522,7 +522,7 @@ function renderClipPanel() {
       <button class="btn-sm" type="button" data-action="set-out">Set out from playhead</button>
       <label>Start <input class="timeline-editor-timecode" type="text" spellcheck="false" data-field="start" value="${frameTimecode(clip.start, timeline.fps)}"></label>
       ${opacityField}
-      <button class="btn-sm" type="button" data-action="remove-clip">Remove</button>
+      <button class="btn-sm" type="button" data-action="remove-clip">Remove from timeline</button>
     </div>`;
 }
 

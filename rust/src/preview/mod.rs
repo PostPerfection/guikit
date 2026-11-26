@@ -25,6 +25,9 @@ use postkit::timeline::{join_subtitles, mpv_edl_uri, render_black, render_sound,
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 
+mod image_sequence;
+use image_sequence::{direct_dpx_frames, ImageSequence};
+
 mod overlays;
 use overlays::{overlay_drawing, OsdRectangle, OverlayDrawing};
 pub use overlays::{
@@ -170,6 +173,7 @@ pub struct PreviewPlayer {
     picture_filters: Mutex<Option<Vec<String>>>,
     hardware_decoding_before_filters: Mutex<Option<String>>,
     timeline: Mutex<Option<LoadedTimeline>>,
+    image_sequence: Mutex<Option<ImageSequence>>,
     timeline_generation: AtomicU64,
     // held through a timeline load, so two renders never write one cache folder
     timeline_load: Mutex<()>,
@@ -191,6 +195,7 @@ impl PreviewPlayer {
             picture_filters: Mutex::new(None),
             hardware_decoding_before_filters: Mutex::new(None),
             timeline: Mutex::new(None),
+            image_sequence: Mutex::new(None),
             timeline_generation: AtomicU64::new(0),
             timeline_load: Mutex::new(()),
             timeline_render_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
@@ -242,6 +247,7 @@ impl PreviewPlayer {
     fn forget_loaded_file(&self, mpv: &MpvRenderPlayer) -> Result<(), String> {
         *self.subtitle_tracks.lock().unwrap() = SubtitleTracks::default();
         *self.source_size.lock().unwrap() = None;
+        *self.image_sequence.lock().unwrap() = None;
         // mpv keeps its video filters across loads
         set_picture_filters(mpv, self, None)
     }
@@ -339,16 +345,45 @@ pub fn preview_load(
     file_path: String,
     content_keys: Option<ContentKeyPaths>,
     other_packages: Vec<PathBuf>,
+    image_sequence_fps: Option<postkit::encode::FrameRate>,
     play_state: PlayState,
     state: tauri::State<'_, PreviewPlayer>,
 ) -> Result<(), String> {
     state.cancel_timeline_render();
     let keys = resolve_content_keys(content_keys)?;
     let player = state.player()?;
+    let path = Path::new(&file_path);
+    if let Some(fps) = image_sequence_fps {
+        if path.is_dir()
+            && postkit::encode::detect_input_type(path) == postkit::encode::InputType::ImageSequence
+        {
+            let cancel = state.start_timeline_render();
+            let sequence = ImageSequence::from_directory(path, fps)?;
+            return state.load_unless_cancelled(&cancel, || {
+                state.clear_timeline();
+                load_image_sequence(player, &state, sequence, play_state)
+            });
+        }
+    }
     state.clear_timeline();
     state.forget_loaded_file(player.mpv())?;
     send_decode_scale_to_grok(player, &state);
     player.load_source_with_packages(&file_path, keys, &other_packages, play_state)
+}
+
+fn load_image_sequence(
+    player: &Player,
+    state: &PreviewPlayer,
+    sequence: ImageSequence,
+    play_state: PlayState,
+) -> Result<(), String> {
+    state.forget_loaded_file(player.mpv())?;
+    let mut file_options =
+        reload_file_options(play_state.is_paused(), None, &SubtitleTracks::default());
+    sequence.append_file_options(&mut file_options);
+    player.load_mpv_uri(&sequence.uri(), &file_options)?;
+    *state.image_sequence.lock().unwrap() = Some(sequence);
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -497,6 +532,22 @@ fn load_mpv_timeline(
     play_state: PlayState,
 ) -> Result<(), String> {
     postkit::timeline::refuse_two_subtitle_sources(timeline)?;
+    if let Some(frames) = direct_dpx_frames(timeline, render.as_ref().map(|render| render.options))?
+    {
+        let sound = match &timeline.sound {
+            postkit::timeline::SoundTrack::Override(sound) => Some(sound.as_path()),
+            postkit::timeline::SoundTrack::PerClip => None,
+        };
+        let sequence = ImageSequence::new(&frames, timeline.fps, sound)?;
+        return state.load_unless_cancelled(cancel, || {
+            load_image_sequence(player, state, sequence, play_state)?;
+            state.install_timeline(
+                TimelinePlayback::Mpv(TimelineFrames::of(timeline)),
+                Vec::new(),
+            );
+            Ok(())
+        });
+    }
     std::fs::create_dir_all(work_dir)
         .map_err(|e| format!("cannot create {}: {e}", work_dir.display()))?;
     let rendered = render_stretches(render, cancel, |options, on_progress| {
@@ -1000,7 +1051,10 @@ pub fn preview_set_decode_scale(
     };
     let paused = mpv.get_property_bool(PAUSE_PROPERTY).unwrap_or(true);
     let tracks = state.subtitle_tracks.lock().unwrap();
-    let file_options = reload_file_options(paused, mpv.get_position().ok(), &tracks);
+    let mut file_options = reload_file_options(paused, mpv.get_position().ok(), &tracks);
+    if let Some(sequence) = state.image_sequence.lock().unwrap().as_ref() {
+        sequence.append_file_options(&mut file_options);
+    }
     mpv.command(&["loadfile", &path, "replace", "0", &file_options])
 }
 

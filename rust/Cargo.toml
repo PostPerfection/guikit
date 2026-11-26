@@ -15,6 +15,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = "0.4"
 uuid = "1"
+tempfile = "3"
 postkit = { git = "https://github.com/PostPerfection/postkit.git", features = [
     "grok-ffi",
     "icc",
@@ -31,7 +32,6 @@ g2g = ["dep:g2g-player"]
 [dev-dependencies]
 # the backend selection test writes the J2K MXF the grok player is picked for
 asdcplib = { git = "https://github.com/PostPerfection/asdcplib-rs.git", rev = "0a7bdb5a78d4bc7928012d73ecdd6f4273677a97" }
-tempfile = "3"
 # writes the monitor profiles the display profile test reads frames through
 lcms2 = "6"
 

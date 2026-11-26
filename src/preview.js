@@ -855,14 +855,14 @@ function playStateFor(paused) {
 
 /// Load a file into the preview player. `otherPackages` are the package
 /// directories a version file CPL takes its original version's assets from.
-export function previewFile(filePath, contentKeys = null, otherPackages = [], { paused = false } = {}) {
+export function previewFile(filePath, contentKeys = null, otherPackages = [], { paused = false, imageSequenceFps = null } = {}) {
   endTimelineLoad();
   showEmbeddedPanel();
   shownWatcher(filePath, false);
   loadedPath = filePath;
   playbackEnded = false;
   loadWatcher(filePath);
-  const loaded = invoke('preview_load', { filePath, contentKeys, otherPackages, playState: playStateFor(paused) }).then(() => true, reportPreviewLoadFailure);
+  const loaded = invoke('preview_load', { filePath, contentKeys, otherPackages, imageSequenceFps, playState: playStateFor(paused) }).then(() => true, reportPreviewLoadFailure);
   resetTrackToggles();
   setTransportEnabled(true);
   showPreviewTitle(filePath);
@@ -897,6 +897,8 @@ export function previewTimeline(timeline, request, compositionName, { paused = f
   playbackEnded = false;
   loadedTimelineSeconds = null;
   loadWatcher(null);
+  renderProgressShown = true;
+  showStatus('Preparing timeline preview…');
   const listening = listen(TIMELINE_RENDER_PROGRESS_EVENT, (event) => {
     if (!isCurrent()) return;
     renderProgressShown = true;

@@ -38,22 +38,29 @@ test('a package load given no keys sends null', () => {
 
 test('a file load carries its content keys or null', () => {
   assert.deepEqual(loadsAskedFor(() => preview.previewFile(PICTURE, CONTENT_KEYS)).invocations, [
-    ['preview_load', { filePath: PICTURE, contentKeys: CONTENT_KEYS, otherPackages: [], playState: 'playing' }],
+    ['preview_load', { filePath: PICTURE, contentKeys: CONTENT_KEYS, otherPackages: [], imageSequenceFps: null, playState: 'playing' }],
   ]);
   assert.deepEqual(loadsAskedFor(() => preview.previewFile(PICTURE)).invocations, [
-    ['preview_load', { filePath: PICTURE, contentKeys: null, otherPackages: [], playState: 'playing' }],
+    ['preview_load', { filePath: PICTURE, contentKeys: null, otherPackages: [], imageSequenceFps: null, playState: 'playing' }],
   ]);
 });
 
 test('a file load asked to start paused tells the backend so', () => {
   assert.deepEqual(loadsAskedFor(() => preview.previewFile(PICTURE, null, [], { paused: true })).invocations, [
-    ['preview_load', { filePath: PICTURE, contentKeys: null, otherPackages: [], playState: 'paused' }],
+    ['preview_load', { filePath: PICTURE, contentKeys: null, otherPackages: [], imageSequenceFps: null, playState: 'paused' }],
+  ]);
+});
+
+test('an image sequence load carries the frame rate to play it at', () => {
+  const fps = { numerator: 24000, denominator: 1001 };
+  assert.deepEqual(loadsAskedFor(() => preview.previewFile(PICTURE, null, [], { imageSequenceFps: fps })).invocations, [
+    ['preview_load', { filePath: PICTURE, contentKeys: null, otherPackages: [], imageSequenceFps: fps, playState: 'playing' }],
   ]);
 });
 
 test('a version file load carries the packages its original version is in', () => {
   assert.deepEqual(loadsAskedFor(() => preview.previewFile(VERSION_FILE_CPL, null, [ORIGINAL_VERSION])).invocations, [
-    ['preview_load', { filePath: VERSION_FILE_CPL, contentKeys: null, otherPackages: [ORIGINAL_VERSION], playState: 'playing' }],
+    ['preview_load', { filePath: VERSION_FILE_CPL, contentKeys: null, otherPackages: [ORIGINAL_VERSION], imageSequenceFps: null, playState: 'playing' }],
   ]);
 });
 
