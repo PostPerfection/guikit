@@ -682,10 +682,11 @@ function seeksLoadedTimeline() {
   return playsWholeTimelineChecked && timelineLoaded;
 }
 
-// while the preview shows anything other than the timeline or a clip's source, a seek moves the playhead only
+// while the preview shows anything other than the timeline, a clip's source or the built package, a seek moves the playhead only
 function seekToPlayhead() {
   if (seeksLoadedTimeline()) editorOptions.seekTimeline(secondsAtFrame(timeline, playheadFrame));
   else if (timelineLoaded || editorOptions.previewShowsClipSource()) loadCheckedPreviewAtPlayhead();
+  else if (editorOptions.previewShowsBuiltPackage()) editorOptions.seekBuiltPackage(playheadFrame);
 }
 
 function selectClip(clipElement, event) {

@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { FULLSCREEN_HUD_IDLE_TIMEOUT_MS, fullscreenHudStaysShown, pointIsInsideAnyRectangle } from './fullscreen-hud.js';
+import { lastPathSegment } from './preview-target.js';
 
 let scrubberInterval = null;
 let isSeeking = false;
@@ -664,11 +665,6 @@ function setTransportEnabled(enabled) {
   if (!scrubber) return;
   if (enabled) scrubber.classList.remove(SCRUBBER_IDLE_CLASS);
   else scrubber.classList.add(SCRUBBER_IDLE_CLASS);
-}
-
-// the last segment of a path, with either separator, and a trailing one ignored
-function lastPathSegment(path) {
-  return path.replace(/[/\\]+$/, '').split(/[/\\]/).pop();
 }
 
 function showPreviewTitle(path) {

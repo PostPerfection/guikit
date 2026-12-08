@@ -18,3 +18,15 @@ export function sourcePreviewTarget(path, clip, playsWholeTimeline) {
 export function previewButtonEnabled(target, shownPath, playbackEnded) {
   return target !== null && (target.path !== shownPath || playbackEnded);
 }
+
+// the last segment of a path, with either separator, and a trailing one ignored
+export function lastPathSegment(path) {
+  return path.replace(/[/\\]+$/, '').split(/[/\\]/).pop();
+}
+
+export function previewButtonTitle(target, packageNoun) {
+  if (target === null) return 'Nothing to preview';
+  const name = lastPathSegment(target.path);
+  if (target.kind === PREVIEW_KIND_PACKAGE) return `Preview the ${packageNoun} ${name}`;
+  return `Preview ${name}`;
+}

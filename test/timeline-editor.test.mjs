@@ -130,12 +130,13 @@ async function freshEditor(model, reelWord = 'reel', timelinePlayback = { pictur
   const seeks = [];
   const playedTimelines = [];
   const timelineSeeks = [];
+  const builtPackageSeeks = [];
   const transportKeepingLoads = [];
   const clipSourceLoadsPaused = [];
   const timelineLoadsPaused = [];
   const pickedSources = [];
   // what the fake preview shows besides the timeline, which the editor tracks itself
-  const preview = { showsClipSource: false };
+  const preview = { showsClipSource: false, showsBuiltPackage: false };
   editor.initTimelineEditor(container, {
     fps: FPS,
     reelWord,
@@ -158,6 +159,8 @@ async function freshEditor(model, reelWord = 'reel', timelinePlayback = { pictur
       return timelinePlayback;
     },
     seekTimeline: (seconds) => timelineSeeks.push(seconds),
+    previewShowsBuiltPackage: () => preview.showsBuiltPackage,
+    seekBuiltPackage: (frame) => builtPackageSeeks.push(frame),
     pickClipSource: (assetId) => pickedSources.push(['pick', assetId]),
     unpickClipSource: (assetId) => pickedSources.push(['unpick', assetId]),
     // the fake preview is paused before every load that keeps the transport
@@ -167,7 +170,7 @@ async function freshEditor(model, reelWord = 'reel', timelinePlayback = { pictur
     },
   });
   if (model) editor.setTimeline(model);
-  return { editor, container, changes, seeks, playedTimelines, timelineSeeks, transportKeepingLoads, clipSourceLoadsPaused, timelineLoadsPaused, preview, pickedSources };
+  return { editor, container, changes, seeks, playedTimelines, timelineSeeks, builtPackageSeeks, transportKeepingLoads, clipSourceLoadsPaused, timelineLoadsPaused, preview, pickedSources };
 }
 
 function settled() {
@@ -768,6 +771,19 @@ test('a seek while the preview shows neither the timeline nor a clip source only
     click(container, { ruler: true }, 50);
     await settled();
     assert.match(container.playhead.style.left, /\* 0\.5\)$/);
+    assert.deepEqual([seeks, playedTimelines, timelineSeeks], [[], [], []]);
+  }
+});
+
+test('a seek while the preview shows the built package seeks the package to the playhead frame', async () => {
+  for (const checked of [true, false]) {
+    const harness = await freshEditor(twoClipTimeline());
+    const { container, seeks, playedTimelines, timelineSeeks, builtPackageSeeks, preview } = harness;
+    await setPlayWholeTimeline(container, checked);
+    preview.showsBuiltPackage = true;
+    click(container, { ruler: true }, 50);
+    await settled();
+    assert.deepEqual(builtPackageSeeks, [160]);
     assert.deepEqual([seeks, playedTimelines, timelineSeeks], [[], [], []]);
   }
 });

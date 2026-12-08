@@ -152,13 +152,22 @@ function buttonOf(action) {
   return action.button || (action.buttonId ? document.getElementById(action.buttonId) : null);
 }
 
+function setButtonTooltip(action, button, text) {
+  const binding = bindingOf(action);
+  button.title = titleWithAccessKey(button, binding ? `${text} (${binding})` : text);
+}
+
 function refreshButtonTooltips() {
   for (const action of actions) {
     const button = buttonOf(action);
-    if (!button) continue;
-    const binding = bindingOf(action);
-    button.title = titleWithAccessKey(button, binding ? `${action.label} (${binding})` : action.label);
+    if (button) setButtonTooltip(action, button, action.label);
   }
+}
+
+// a button whose press does different things names the current one, keeping its shortcut in the tooltip
+export function setActionButtonTooltip(id, text) {
+  const action = actions.find((candidate) => candidate.id === id);
+  setButtonTooltip(action, buttonOf(action), text);
 }
 
 export function getBinding(id) {

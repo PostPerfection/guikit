@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { previewButtonEnabled, previewTarget, sourcePreviewTarget, PREVIEW_KIND_PACKAGE, PREVIEW_KIND_SOURCE, PREVIEW_KIND_TIMELINE } from '../src/preview-target.js';
+import { previewButtonEnabled, previewButtonTitle, previewTarget, sourcePreviewTarget, PREVIEW_KIND_PACKAGE, PREVIEW_KIND_SOURCE, PREVIEW_KIND_TIMELINE } from '../src/preview-target.js';
 
 const PICKED_ASSET = { kind: PREVIEW_KIND_SOURCE, path: '/assets/picked.mov' };
 const PICKED_PACKAGE = { kind: PREVIEW_KIND_PACKAGE, path: '/packages/Picked' };
@@ -65,4 +65,10 @@ test('the button comes back on when playback reaches the end', () => {
 
 test('the button is off when there is nothing to open', () => {
   assert.equal(previewButtonEnabled(null, null, false), false);
+});
+
+test('the button title names the package or the file a press plays', () => {
+  assert.equal(previewButtonTitle({ kind: PREVIEW_KIND_PACKAGE, path: '/packages/Built/' }, 'DCP'), 'Preview the DCP Built');
+  assert.equal(previewButtonTitle(PICKED_ASSET, 'DCP'), 'Preview picked.mov');
+  assert.equal(previewButtonTitle(null, 'DCP'), 'Nothing to preview');
 });
