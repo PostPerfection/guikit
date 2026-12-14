@@ -40,7 +40,7 @@ An app registers the commands from `guikit::preview` in its
 app.manage(guikit::preview::create_player(app, "main"));
 ```
 
-Playback is the only path, so an app needs grok plus the FFmpeg 8.1.3 LGPL
+Playback is the only path, so an app needs grok plus the FFmpeg 9.1 LGPL
 libraries and libmpv from a PostPerfection/ffmpeg-mpv-builds release at build
 time, with `PKG_CONFIG_PATH` (Linux, macOS) or `FFMPEG_DIR` and `MPV_LIB_DIR`
 (Windows) pointing at them. When `attach` fails the app still starts, with
