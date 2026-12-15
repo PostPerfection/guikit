@@ -43,9 +43,9 @@ const OPENGL_LIBRARY: PCWSTR = w!("opengl32.dll");
 /// the toolkit owns, so the render target is always zero.
 const DEFAULT_FRAMEBUFFER: i32 = 0;
 
-/// The WGL default framebuffer has its origin at the bottom left, which is the
-/// orientation the players draw without a flip.
-const FLIP_Y: bool = false;
+/// SwapBuffers shows GL's top row at the top of the window, and the players put
+/// the picture's top row there only with the flip.
+const FLIP_Y: bool = true;
 
 /// The only value `PIXELFORMATDESCRIPTOR` has ever been versioned with.
 const PIXEL_FORMAT_VERSION: u16 = 1;
