@@ -148,6 +148,10 @@ impl Player {
 
     pub fn init_software(&self) -> Result<(), String> {
         self.mpv.init_software()?;
+        #[cfg(feature = "g2g")]
+        if let Some(g2g) = &self.g2g {
+            g2g.init_software();
+        }
         self.grok.init_software()
     }
 
@@ -207,7 +211,7 @@ impl Player {
             Backend::Mpv => self.mpv.render_software(width, height, target),
             Backend::Grok => self.grok.render_software(width, height, target),
             #[cfg(feature = "g2g")]
-            Backend::G2g => Err("the g2g player renders through OpenGL only".to_string()),
+            Backend::G2g => self.g2g_player().render_software(width, height, target),
         }
     }
 

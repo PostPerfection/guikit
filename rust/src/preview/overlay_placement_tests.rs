@@ -30,7 +30,7 @@ const EDGE_TOLERANCE: usize = 2;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 
-fn write_black_clip(path: &std::path::Path) {
+pub(super) fn write_solid_clip(path: &std::path::Path, colour: &str) {
     let out = std::process::Command::new("ffmpeg")
         .args([
             "-v",
@@ -39,7 +39,7 @@ fn write_black_clip(path: &std::path::Path) {
             "-f",
             "lavfi",
             "-i",
-            &format!("color=c=black:size={CLIP_WIDTH}x{CLIP_HEIGHT}:rate=24:duration=2"),
+            &format!("color=c={colour}:size={CLIP_WIDTH}x{CLIP_HEIGHT}:rate=24:duration=2"),
             "-pix_fmt",
             "yuv420p",
         ])
@@ -153,7 +153,7 @@ fn close_enough(drawn: usize, expected: f64, what: &str) {
 fn the_drawing_lands_on_the_picture_rather_than_the_whole_surface() {
     let directory = tempfile::tempdir().unwrap();
     let clip = directory.path().join("black.mp4");
-    write_black_clip(&clip);
+    write_solid_clip(&clip, "black");
     let mut surface = Surface::playing(&clip);
     surface.render_frames(3);
 

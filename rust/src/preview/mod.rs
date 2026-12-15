@@ -1335,6 +1335,9 @@ mod mpv_timeline_tests;
 #[cfg(all(test, feature = "g2g"))]
 mod g2g_timeline_tests;
 
+#[cfg(all(test, feature = "g2g"))]
+mod g2g_software_render_tests;
+
 #[cfg(test)]
 mod content_keys_tests;
 

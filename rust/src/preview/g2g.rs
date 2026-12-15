@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use g2g_player::{
     EndFile, Event, GlRenderContext, GlTarget, LoadOptions, Lowres, Media,
-    OverlayRectangle as G2gOverlayRectangle, Player, Property, PropertyChange, VideoSize,
+    OverlayRectangle as G2gOverlayRectangle, Player, Property, PropertyChange,
+    SoftwareRenderContext, SoftwareTarget, VideoSize,
 };
 use postkit::audio_levels::{
     at_least_the_floor, numbered_channel_label, ChannelLevel, RMS_WINDOW_SECONDS,
@@ -46,6 +47,7 @@ struct LoadedSource {
 pub struct G2gPlayer {
     player: Player,
     render: Mutex<Option<RenderOnGlThread>>,
+    software_render: Mutex<Option<SoftwareRenderContext>>,
     loaded: Mutex<Option<LoadedSource>>,
     sent_overlay: Mutex<Vec<OverlayRectangle>>,
     picture_filters_set: Mutex<bool>,
@@ -86,6 +88,7 @@ impl G2gPlayer {
         G2gPlayer {
             player: Player::new(),
             render: Mutex::new(None),
+            software_render: Mutex::new(None),
             loaded: Mutex::new(None),
             sent_overlay: Mutex::new(Vec::new()),
             picture_filters_set: Mutex::new(false),
@@ -109,6 +112,10 @@ impl G2gPlayer {
             &self.player,
             resolve,
         )));
+    }
+
+    pub fn init_software(&self) {
+        *self.software_render.lock().unwrap() = Some(SoftwareRenderContext::new(&self.player));
     }
 
     pub fn set_update_callback(&self, callback: impl Fn() + Send + Sync + 'static) {
@@ -144,6 +151,21 @@ impl G2gPlayer {
         };
         // SAFETY: the hosts render with their GL context current and the framebuffer belonging to it
         unsafe { render.0.render(target) }.map_err(|error| format!("{error:?}"))
+    }
+
+    pub fn render_software(
+        &self,
+        width: usize,
+        height: usize,
+        target: &mut [u8],
+    ) -> Result<(), String> {
+        let mut render = self.software_render.lock().unwrap();
+        let render = render
+            .as_mut()
+            .ok_or("the g2g player has no software render context")?;
+        let unsigned = |value: usize| u32::try_from(value).map_err(|error| error.to_string());
+        let target = SoftwareTarget::new(target, unsigned(width)?, unsigned(height)?);
+        render.render(target).map_err(|error| format!("{error:?}"))
     }
 
     pub fn load(&self, source: &str, title: Option<&str>, paused: bool) -> Result<(), String> {
