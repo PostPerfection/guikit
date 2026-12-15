@@ -72,7 +72,7 @@ test("a row with no title of its own is the directory's name", async () => {
   assert.match(panel.innerHTML, />first</);
 });
 
-test("mpv's composition title replaces the one the app gave", async () => {
+test("the player's composition title replaces the one the app gave", async () => {
   const { panel } = await freshQueue([FIRST, 'Queued As This']);
   playRow(panel, 0);
   player.poll({ filename: 'THE COMPOSITION' });
@@ -104,7 +104,7 @@ test('removing the row playing stops the player and leaves the panel', async () 
 test('removing the last row clears the preview as well', async () => {
   const { panel } = await freshQueue(FIRST);
   playRow(panel, 0);
-  // the row has played out and mpv is holding its last frame, which is still the
+  // the row has played out and the player is holding its last frame, which is still the
   // queue's package on screen
   player.poll({ eof: true, paused: true });
   player.forgetCalls();
@@ -162,7 +162,7 @@ test('a decision already made survives the flag being cleared under it', async (
 
   player.poll({ eof: true, paused: true });
   assert.deepEqual(loads(), [FIRST, SECOND]);
-  // whatever cleared mpv's flag, the row that was queued stays queued and the
+  // whatever cleared the player's flag, the row that was queued stays queued and the
   // queue does not go looking for the end of the row before it again
   player.poll({ eof: false, paused: true });
   player.poll({ eof: false, paused: false });

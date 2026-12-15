@@ -117,7 +117,7 @@ jobs:
           # ahead of the runner's other openssl dlls, which lack the exports vcpkg's link against
           echo "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin" >> $env:GITHUB_PATH
 
-      - name: Setup FFmpeg and libmpv
+      - name: Setup FFmpeg
         uses: PostPerfection/ffmpeg-mpv-builds@v2.0.0
         with:
           release: v2.0.0
@@ -166,18 +166,11 @@ jobs:
         run: |
           ffmpeg -version | head -n 1
           ffprobe -version | head -n 1
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            ls "$MPV_LIB_DIR/mpv.lib"
-          else
-            pkg-config --modversion mpv
+          if [ "$RUNNER_OS" != "Windows" ]; then
             pkg-config --modversion libgrokj2k
           fi
 
-      - name: Build without g2g
-        working-directory: rust
-        run: cargo build --no-default-features
-
-      - name: Test with g2g and coverage (Linux)
+      - name: Test with coverage (Linux)
         if: runner.os == 'Linux'
         working-directory: rust
         run: xvfb-run -a cargo llvm-cov --lcov --output-path lcov.info
@@ -194,12 +187,12 @@ jobs:
           name: lcov
           path: rust/lcov.info
 
-      - name: Test with g2g
+      - name: Test
         if: runner.os != 'Linux'
         working-directory: rust
         run: cargo test
 
-      - name: Clippy with g2g
+      - name: Clippy
         working-directory: rust
         run: cargo clippy --all-targets -- -D warnings
 

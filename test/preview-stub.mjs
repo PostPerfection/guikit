@@ -1,5 +1,5 @@
 // The preview player as the playlist sees it, standing in for preview.js so the
-// queue can be driven with no webview, no tauri and no mpv. Everything the
+// queue can be driven with no webview, no tauri and no player. Everything the
 // playlist asks for is recorded in order, and `poll` and `loadedByTheApp` are the
 // two things the real player would call back with.
 

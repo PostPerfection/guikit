@@ -110,8 +110,8 @@ test('an IMF picture marks the monitor profile and 3D not applicable', () => {
   assert.match(reasons.stereo, /Not applicable to IMF/);
 });
 
-test('a file on mpv marks the whole panel not applicable', () => {
-  assert.match(notApplicableReasons({ kind: 'mpvFile' }).panel, /plays on mpv/);
+test('a file on g2g marks the whole panel not applicable', () => {
+  assert.match(notApplicableReasons({ kind: 'g2gFile' }).panel, /JPEG 2000 playback only/);
 });
 
 test('3D applies to a stereoscopic DCP only, and everything applies with nothing loaded', () => {
@@ -137,7 +137,7 @@ test('the Source select follows the sound the metadata names while every reel ca
   });
 });
 
-test('the Source select shows Main sound and is disabled without Atmos, with no sound and on mpv', () => {
+test('the Source select shows Main sound and is disabled without Atmos, with no sound and on g2g', () => {
   const fixedOnTheMainSound = { value: 'main', disabled: true };
   assert.deepEqual(soundSourceSelection({ sound_source: 'main', atmos_available: false }), fixedOnTheMainSound);
   assert.deepEqual(soundSourceSelection({ sound_source: null, atmos_available: false }), fixedOnTheMainSound);

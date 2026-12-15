@@ -18,7 +18,7 @@ const DEFAULT_PLAYER_CONTROLS = {
 };
 const PLAYER_CONTROL_KEYS = Object.keys(DEFAULT_PLAYER_CONTROLS);
 
-const MPV_FILE_REASON = 'Not applicable: this file plays on mpv, which these controls do not reach';
+const G2G_FILE_REASON = 'Not applicable: these controls reach JPEG 2000 playback only';
 const IMF_PROFILE_REASON = 'Not applicable to IMF, the picture is shown in the colour its track signals';
 const IMF_STEREO_REASON = 'Not applicable to IMF, the picture plays as one eye';
 const MONO_PICTURE_REASON = 'Not applicable, the picture has one eye';
@@ -27,7 +27,7 @@ const MAIN_SOUND_SOURCE = 'main';
 // what the player does not apply to the loaded picture, keyed by preview_loaded_picture's kind
 const NOT_APPLICABLE_BY_KIND = {
   nothing: { panel: null, displayProfile: null, stereo: null },
-  mpvFile: { panel: MPV_FILE_REASON, displayProfile: null, stereo: null },
+  g2gFile: { panel: G2G_FILE_REASON, displayProfile: null, stereo: null },
   dcp: { panel: null, displayProfile: null, stereo: MONO_PICTURE_REASON },
   imf: { panel: null, displayProfile: IMF_PROFILE_REASON, stereo: IMF_STEREO_REASON },
 };

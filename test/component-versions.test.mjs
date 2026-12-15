@@ -8,7 +8,7 @@ const COMPONENTS = [
   { name: 'PostKit', version: '0.6.0' },
   { name: 'Grok', version: '20.4.11' },
   { name: 'FFmpeg', version: '8.1' },
-  { name: 'mpv', version: '2.5' },
+  { name: 'g2g-player', version: '0.21.0' },
 ]
 const FAILURE = 'no backend'
 

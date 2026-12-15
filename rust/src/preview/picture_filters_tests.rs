@@ -1,11 +1,6 @@
-use postkit::mpv_render::MpvRenderPlayer;
-
 use super::end_of_file_tests::{overlay_is_drawn, overlay_state, write_clip};
 use super::grok_fixture::wait_until;
-use super::{
-    poll_metadata, set_picture_filters, Player, PreviewCrop, PreviewOverlays, PreviewPlayer,
-    HARDWARE_DECODING_COPY, HARDWARE_DECODING_OFF, HARDWARE_DECODING_PROPERTY,
-};
+use super::{poll_metadata, Player, PreviewCrop, PreviewOverlays, PreviewPlayer};
 
 const CLIP_SECONDS: u32 = 10;
 const CLIP_SIZE: (f64, f64) = (320.0, 180.0);
@@ -57,9 +52,9 @@ fn the_build_filters_set_the_frame_the_overlays_measure_and_a_load_drops_them() 
     let directory = tempfile::tempdir().unwrap();
     let clip = directory.path().join("clip.mp4");
     write_clip(&clip, CLIP_SECONDS);
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     player.load_source(&clip.to_string_lossy(), None).unwrap();
-    let g2g = player.chosen_g2g().unwrap();
+    let g2g = player.g2g();
     let state = overlay_state(crop_only());
 
     wait_for_shown_size(&player, &state, CLIP_SIZE);
@@ -84,46 +79,4 @@ fn the_build_filters_set_the_frame_the_overlays_measure_and_a_load_drops_them() 
         overlay_is_drawn(&player),
         "the filters outlived the source they were set for"
     );
-}
-
-// the software renderer decodes in software under any hwdec value
-#[test]
-fn the_build_filters_copy_hardware_decoding_while_they_run() {
-    let directory = tempfile::tempdir().unwrap();
-    let clip = directory.path().join("clip.mp4");
-    write_clip(&clip, CLIP_SECONDS);
-    let player = MpvRenderPlayer::new().unwrap();
-    player.init_software().unwrap();
-    player.load_file(&clip.to_string_lossy()).unwrap();
-    let state = overlay_state(PreviewOverlays::default());
-    let hardware_decoding = || {
-        player
-            .get_property_string(HARDWARE_DECODING_PROPERTY)
-            .unwrap()
-    };
-
-    set_picture_filters(&player, &state, Some(build_filters())).unwrap();
-    assert_eq!(hardware_decoding(), HARDWARE_DECODING_OFF);
-    set_picture_filters(&player, &state, None).unwrap();
-
-    player
-        .set_property(HARDWARE_DECODING_PROPERTY, "auto-safe")
-        .unwrap();
-    set_picture_filters(&player, &state, Some(build_filters())).unwrap();
-    assert_eq!(hardware_decoding(), HARDWARE_DECODING_COPY);
-    set_picture_filters(&player, &state, None).unwrap();
-    assert_eq!(hardware_decoding(), "auto-safe");
-
-    set_picture_filters(&player, &state, Some(build_filters())).unwrap();
-    state.forget_loaded_file(&player).unwrap();
-    assert_eq!(
-        hardware_decoding(),
-        "auto-safe",
-        "a load left the player decoding through the copy mode"
-    );
-    assert!(state
-        .hardware_decoding_before_filters
-        .lock()
-        .unwrap()
-        .is_none());
 }

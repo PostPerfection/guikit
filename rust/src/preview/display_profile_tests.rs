@@ -63,7 +63,7 @@ fn band_shown(player: &Player) -> [u8; 3] {
 fn band_shown_through(player: &Player, profile: Option<&Path>) -> [u8; 3] {
     while player.wants_redraw() {}
     let outcome = set_display_profile(player, profile).unwrap();
-    assert!(!outcome.mpv_file_unchanged);
+    assert!(!outcome.g2g_file_unchanged);
     wait_until("the frame was composed again", || player.wants_redraw());
     band_shown(player)
 }
@@ -88,7 +88,7 @@ fn a_monitor_profile_recolours_the_frame_and_a_refused_one_names_the_file() {
     std::fs::write(&garbage, b"not an icc profile").unwrap();
     let built_in = grok_fixture::band_colour();
 
-    let player = Player::new().unwrap();
+    let player = Player::default();
     player.init_software().unwrap();
     player
         .load_package_dir(&package.to_string_lossy(), None)

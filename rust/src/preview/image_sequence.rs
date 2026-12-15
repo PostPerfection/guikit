@@ -1,4 +1,3 @@
-use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use postkit::encode::{
@@ -6,96 +5,44 @@ use postkit::encode::{
 };
 use postkit::pipeline::EncodeRunOptions;
 use postkit::timeline::{ClipSound, SoundTrack, Timeline};
-use tempfile::NamedTempFile;
 
-pub(super) struct ImageSequence {
-    list: NamedTempFile,
+use super::g2g::G2gSource;
+
+pub(super) fn image_sequence_source_in(
+    directory: &Path,
     fps: FrameRate,
-    sound: Option<PathBuf>,
-    frames: Vec<PathBuf>,
+) -> Result<G2gSource, String> {
+    image_sequence_source(sequence_files(directory)?, fps, None)
 }
 
-impl ImageSequence {
-    pub(super) fn from_directory(directory: &Path, fps: FrameRate) -> Result<Self, String> {
-        let frames = sequence_files(directory)?;
-        Self::new(&frames, fps, None)
+pub(super) fn image_sequence_source(
+    frames: Vec<PathBuf>,
+    fps: FrameRate,
+    sound: Option<&Path>,
+) -> Result<G2gSource, String> {
+    let Some(first) = frames.first() else {
+        return Err("The image sequence contains no frames".to_string());
+    };
+    if fps.numerator == 0 || fps.denominator == 0 {
+        return Err("The image sequence needs a positive frame rate".to_string());
     }
-
-    pub(super) fn new(
-        frames: &[PathBuf],
-        fps: FrameRate,
-        sound: Option<&Path>,
-    ) -> Result<Self, String> {
-        let Some(first) = frames.first() else {
-            return Err("The image sequence contains no frames".to_string());
-        };
-        if fps.numerator == 0 || fps.denominator == 0 {
-            return Err("The image sequence needs a positive frame rate".to_string());
-        }
-        let format = detect_image_format(first);
-        if frames
-            .iter()
-            .any(|frame| detect_image_format(frame) != format)
-        {
-            return Err("Preview needs one image format throughout the sequence".to_string());
-        }
-
-        let mut list =
-            NamedTempFile::new().map_err(|e| format!("Cannot create frame list: {e}"))?;
-        let mut writer = BufWriter::new(list.as_file_mut());
-        for frame in frames {
-            match frame.to_str() {
-                Some(path) if !path.contains(['\r', '\n']) => {
-                    writeln!(writer, "{path}")
-                        .map_err(|e| format!("Cannot write frame list: {e}"))?;
-                }
-                _ => return Err(format!("Cannot list {} for preview", frame.display())),
-            }
-        }
-        writer
-            .flush()
-            .map_err(|e| format!("Cannot write frame list: {e}"))?;
-        drop(writer);
-        let sound = sound
-            .map(|path| {
-                std::path::absolute(path)
-                    .map_err(|e| format!("Cannot resolve {}: {e}", path.display()))
-            })
-            .transpose()?;
-        Ok(Self {
-            list,
-            fps,
-            sound,
-            frames: frames.to_vec(),
+    let format = detect_image_format(first);
+    if frames
+        .iter()
+        .any(|frame| detect_image_format(frame) != format)
+    {
+        return Err("Preview needs one image format throughout the sequence".to_string());
+    }
+    let sound = sound
+        .map(|path| {
+            std::path::absolute(path).map_err(|e| format!("Cannot resolve {}: {e}", path.display()))
         })
-    }
-
-    #[cfg(feature = "g2g")]
-    pub(super) fn g2g_source(self) -> super::g2g::G2gSource {
-        super::g2g::G2gSource::ImageSequence {
-            frames: self.frames,
-            frames_per_second: (self.fps.numerator, self.fps.denominator),
-            sound: self.sound,
-        }
-    }
-
-    pub(super) fn uri(&self) -> String {
-        format!("mf://@{}", self.list.path().display())
-    }
-
-    pub(super) fn append_file_options(&self, options: &mut String) {
-        let fps = self.fps.as_f64();
-        options.push_str(&format!(",mf-fps={fps}"));
-        if let Some(sound) = &self.sound {
-            let duration = self.frames.len() as f64 / fps;
-            let sound = sound.to_string_lossy();
-            // mpv reads %length% before an option value as its length, which lets the value hold commas
-            options.push_str(&format!(
-                ",end={duration},audio-files-append=%{}%{sound}",
-                sound.len()
-            ));
-        }
-    }
+        .transpose()?;
+    Ok(G2gSource::ImageSequence {
+        frames,
+        frames_per_second: (fps.numerator, fps.denominator),
+        sound,
+    })
 }
 
 fn sequence_files(directory: &Path) -> Result<Vec<PathBuf>, String> {
@@ -220,16 +167,17 @@ pub(super) mod tests {
             .unwrap();
         assert_eq!(frames, expected);
 
-        let sequence = ImageSequence::new(&frames, timeline.fps, Some(&sound)).unwrap();
-        let list = std::fs::read_to_string(sequence.list.path()).unwrap();
-        assert_eq!(
-            list.lines().map(PathBuf::from).collect::<Vec<_>>(),
-            expected
-        );
-        let mut file_options = String::from("pause=yes");
-        sequence.append_file_options(&mut file_options);
-        assert!(file_options.contains(",mf-fps=24,end="));
-        assert!(file_options.ends_with(sound.to_str().unwrap()));
+        let G2gSource::ImageSequence {
+            frames,
+            frames_per_second,
+            sound: sequence_sound,
+        } = image_sequence_source(frames, timeline.fps, Some(&sound)).unwrap()
+        else {
+            panic!("an image sequence source");
+        };
+        assert_eq!(frames, expected);
+        assert_eq!(frames_per_second, (24, 1));
+        assert_eq!(sequence_sound, Some(sound.clone()));
 
         let mut with_gap = timeline;
         with_gap.clips[0].start += 1;

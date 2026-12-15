@@ -88,7 +88,7 @@ fn the_drawing_lands_on_the_picture_rather_than_the_whole_surface() {
     let directory = tempfile::tempdir().unwrap();
     let clip = directory.path().join("black.mp4");
     write_solid_clip(&clip, "black");
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     player.load_source(&clip.to_string_lossy(), None).unwrap();
     let state = overlay_state(picture_outline());
 

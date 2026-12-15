@@ -26,7 +26,7 @@ fn pixel(pixels: &[u8], x: usize, y: usize) -> [u8; 3] {
 fn shown_as(player: &Player, mode: StereoMode) -> Vec<u8> {
     while player.wants_redraw() {}
     let outcome = set_stereo_output(player, mode);
-    assert!(!outcome.mpv_file_unchanged);
+    assert!(!outcome.g2g_file_unchanged);
     wait_until("the frame was composed again", || player.wants_redraw());
     shown(player)
 }
@@ -40,7 +40,7 @@ fn each_stereo_output_shows_the_eyes_where_it_says() {
         grok_fixture::right_eye_colour(),
     );
 
-    let player = Player::new().unwrap();
+    let player = Player::default();
     player.init_software().unwrap();
     player.load_source(&stereo.to_string_lossy(), None).unwrap();
     assert_eq!(player.active(), Backend::Grok);

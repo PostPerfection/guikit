@@ -151,7 +151,7 @@ fn wait_for_sound(player: &Player, source: &str) {
 fn the_sound_source_command_reaches_the_grok_player() {
     let directory = tempfile::tempdir().unwrap();
     let package = write_atmos_package(directory.path());
-    let player = Player::new().unwrap();
+    let player = Player::default();
     player.init_software().unwrap();
     player
         .load_package_dir(&package.to_string_lossy(), None)
@@ -160,7 +160,7 @@ fn the_sound_source_command_reaches_the_grok_player() {
     wait_for_sound(&player, "atmos");
 
     let outcome = set_sound_source(&player, SoundSourceChoice::Main);
-    assert!(!outcome.mpv_file_unchanged);
+    assert!(!outcome.g2g_file_unchanged);
     wait_for_sound(&player, "main");
 
     set_sound_source(&player, SoundSourceChoice::Atmos);

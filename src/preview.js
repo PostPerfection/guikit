@@ -1,4 +1,4 @@
-// Preview player - uses mpv via IPC for high-performance video playback
+// Preview player, driven through the tauri preview commands
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -59,7 +59,7 @@ const overlays = {
   content_outline: null,
 };
 
-// The two subtitle slots mpv renders, keyed by the name the backend takes.
+// The two subtitle slots, keyed by the name the backend takes.
 const SUBTITLE_TRACKS = ['subtitle', 'caption'];
 
 export function initPreview() {
@@ -96,7 +96,7 @@ export function previewSeekAbsolute(seconds) {
 const LOADED_SEEK_ATTEMPTS = 100;
 const LOADED_SEEK_RETRY_MILLISECONDS = 100;
 
-// mpv refuses a seek from a load until the new file is open, and applies the new file's pause only then
+// a seek straight after a load can be refused until the new file is open
 export async function previewSeekOnceLoaded(seconds) {
   for (let attempt = 1; ; attempt += 1) {
     try {
@@ -113,7 +113,7 @@ export async function previewSeekOnceLoaded(seconds) {
 /// disagree.
 export const PREVIEW_SEEK_SECONDS = 5;
 
-/// Both frame steps pause playback, which is mpv's behaviour.
+/// Both frame steps pause playback.
 export function previewFrameStepForward() {
   invoke('preview_frame_step').catch(() => {});
 }
@@ -309,7 +309,7 @@ export function setPreviewContentOutline(rectangle) {
   applyOverlays();
 }
 
-// ffmpeg filter strings run on the picture mpv plays, null plays the source as it is
+// ffmpeg filter strings run on the picture g2g plays, null plays the source as it is
 export function setPreviewPictureFilters(filters) {
   return invoke('preview_set_picture_filters', { filters }).catch((e) => {
     console.error('[preview] Failed to set picture filters:', e);
@@ -328,7 +328,7 @@ export function setPreviewSubtitleFile(filePath) {
   setTrackFile('subtitle', filePath);
 }
 
-/// The same for a caption file, which mpv renders at the top of the frame.
+/// The same for a caption file, which renders at the top of the frame.
 export function setPreviewCaptionFile(filePath) {
   setTrackFile('caption', filePath);
 }
@@ -813,7 +813,7 @@ function updateHud(meta) {
   if (meta.position != null && meta.container_fps > 0) {
     const counted = Math.floor(meta.position * meta.container_fps) + 1;
     const total = meta.duration > 0 ? Math.round(meta.duration * meta.container_fps) : null;
-    // at the end mpv reports the whole duration, which counts as the frame after the last one
+    // at the end the player reports the whole duration, which counts as the frame after the last one
     const frame = total ? Math.min(counted, total) : counted;
     parts.push(total ? `frame ${frame}/${total}` : `frame ${frame}`);
   }
@@ -834,7 +834,7 @@ function updatePlayBtn(paused) {
 
 const FALLBACK_TIMECODE_FPS = 24;
 
-// the frame field counts at the container's rate, or 24 until mpv reports one
+// the frame field counts at the container's rate, or 24 until the player reports one
 function formatTimecode(seconds, fps) {
   if (!seconds || seconds < 0) return '00:00:00:00';
   const rate = fps > 0 ? fps : FALLBACK_TIMECODE_FPS;

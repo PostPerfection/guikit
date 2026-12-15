@@ -14,21 +14,19 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gtk::glib;
-use gtk::glib::translate::ToGlibPtr;
 use gtk::prelude::*;
-use postkit::mpv_render::NativeDisplay;
 
 use super::player::Player;
 use super::SurfaceClip;
 
 /// `GL_DRAW_FRAMEBUFFER_BINDING`. GtkGLArea renders into a framebuffer it owns
-/// and offers no getter for it, so mpv's target has to be read back from GL.
+/// and offers no getter for it, so the render target has to be read back from GL.
 const GL_DRAW_FRAMEBUFFER_BINDING: u32 = 0x8CA6;
 const GL_RENDERER: u32 = 0x1F01;
 const GL_VERSION: u32 = 0x1F02;
 
-/// GtkGLArea composites its framebuffer top row first, the opposite of what
-/// mpv draws by default, so the image arrives upside down without this.
+/// GtkGLArea composites its framebuffer top row first, the opposite of GL's
+/// bottom row first order, so the image arrives upside down without this.
 const FLIP_Y: bool = true;
 
 // GTK composites the GL area into its own 8 bit window surface
@@ -107,15 +105,15 @@ fn attach_stacked(
     let gtk_window = window.gtk_window().map_err(|e| e.to_string())?;
     let webview_box = window.default_vbox().map_err(|e| e.to_string())?;
 
-    let player = Arc::new(Player::new()?);
+    let player = Arc::new(Player::default());
     let gl_area = gtk::GLArea::new();
     gl_area.set_has_depth_buffer(false);
     gl_area.set_has_stencil_buffer(false);
     gl_area.set_halign(gtk::Align::Start);
     gl_area.set_valign(gtk::Align::Start);
-    // The area stays realized even with no preview on screen: mpv's render
-    // context lives on its GL context, and advanced control needs the render
-    // loop answering. An inactive preview shrinks to a transparent pixel.
+    // The area stays realized even with no preview on screen: the players'
+    // render contexts live on its GL context. An inactive preview shrinks to a
+    // transparent pixel.
     let rect = Arc::new(Mutex::new(SurfaceRect::default()));
     // holds the area at the negative offset of a surface scrolled partly away, which margins cannot
     let video_layer = gtk::Layout::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
@@ -159,7 +157,6 @@ fn attach_stacked(
             {
                 eprintln!("[preview] render failed: {error}");
             }
-            player.report_swap();
             pacing.rendered(started.elapsed());
             glib::Propagation::Stop
         }
@@ -237,16 +234,7 @@ fn bind_render_context(
         eprintln!("[preview] GL area failed to realize: {error}");
         return;
     }
-    let native_display = native_display();
-    if native_display.is_none() {
-        eprintln!("[preview] no native display handle, hardware decode will be off");
-    }
-    if let Err(error) = player.init_opengl(
-        resolve_gl_symbol,
-        ptr::null_mut(),
-        native_display,
-        DEEP_COLOUR,
-    ) {
+    if let Err(error) = player.init_opengl(resolve_gl_symbol, ptr::null_mut(), DEEP_COLOUR) {
         eprintln!("[preview] OpenGL init failed: {error}");
         return;
     }
@@ -386,25 +374,6 @@ fn gl_string(name: u32) -> String {
         .into_owned()
 }
 
-/// The `wl_display` or X11 `Display` behind GDK's display, which mpv needs to
-/// open a VA display for hardware decoding. gtk-rs binds neither accessor, so
-/// they are looked up in the GDK already loaded into this process, guarded by
-/// the display's own GType name.
-fn native_display() -> Option<NativeDisplay> {
-    let display = gtk::gdk::Display::default()?;
-    let handle: *mut gtk::gdk::ffi::GdkDisplay = display.to_glib_none().0;
-    let (accessor, wrap): (&str, fn(*mut c_void) -> NativeDisplay) = match display.type_().name() {
-        "GdkWaylandDisplay" => ("gdk_wayland_display_get_wl_display", NativeDisplay::Wayland),
-        "GdkX11Display" => ("gdk_x11_display_get_xdisplay", NativeDisplay::X11),
-        _ => return None,
-    };
-    let address = library_symbol(c"libgdk-3.so.0", accessor)? as usize;
-    let get_native: unsafe extern "C" fn(*mut c_void) -> *mut c_void =
-        unsafe { std::mem::transmute(address) };
-    let native = unsafe { get_native(handle as *mut c_void) };
-    (!native.is_null()).then(|| wrap(native))
-}
-
 unsafe extern "C" fn resolve_gl_symbol(_ctx: *mut c_void, name: *const c_char) -> *mut c_void {
     let Ok(name) = (unsafe { CStr::from_ptr(name) }).to_str() else {
         return ptr::null_mut();
@@ -413,7 +382,7 @@ unsafe extern "C" fn resolve_gl_symbol(_ctx: *mut c_void, name: *const c_char) -
 }
 
 /// Resolve a GL, EGL or GLX entry point through libepoxy, the dispatcher GTK
-/// itself renders through, so mpv and GTK agree on which driver is in use.
+/// itself renders through, so the players and GTK agree on which driver is in use.
 /// libepoxy exports every entry point as a pointer variable named `epoxy_<name>`
 /// holding a stub that resolves on first call, so the symbol address is the
 /// address of that variable rather than of the function.

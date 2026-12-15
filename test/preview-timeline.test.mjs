@@ -65,9 +65,9 @@ test('the poll reports the timeline position and the scrubber spans the whole ti
 });
 
 test('a refused timeline resolves null and says why', async () => {
-  bridge.refuseWith('preview_load_timeline', 'clip 2 plays on mpv and clip 1 on grok');
+  bridge.refuseWith('preview_load_timeline', 'clip 2 plays on g2g and clip 1 on grok');
   assert.equal(await preview.previewTimeline(TIMELINE, REQUEST, COMPOSITION_NAME), null);
-  assert.equal(elements.get('status-text').textContent, 'Preview failed: clip 2 plays on mpv and clip 1 on grok');
+  assert.equal(elements.get('status-text').textContent, 'Preview failed: clip 2 plays on g2g and clip 1 on grok');
   bridge.forgetRefusals();
 });
 

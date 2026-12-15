@@ -104,7 +104,7 @@ fn write_package(dir: &Path) {
 }
 
 fn loaded_player(dir: &Path) -> Player {
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     player
         .load_package_dir(&dir.to_string_lossy(), None)
         .unwrap();
@@ -199,13 +199,7 @@ pub(super) fn overlay_state(overlays: PreviewOverlays) -> PreviewPlayer {
 }
 
 pub(super) fn overlay_is_drawn(player: &Player) -> bool {
-    !player
-        .chosen_g2g()
-        .unwrap()
-        .sent_overlay
-        .lock()
-        .unwrap()
-        .is_empty()
+    !player.g2g().sent_overlay.lock().unwrap().is_empty()
 }
 
 /// Overlays going on while a package plays and coming off at the end of it, which
@@ -255,7 +249,7 @@ fn the_package_loaded_at_the_end_clears_the_flag_and_plays() {
     let metadata = poll_until(&player, &state, |metadata| metadata["eof"] == false)
         .unwrap_or_else(|last| panic!("the flag never cleared after the load, last read {last}"));
     if metadata["paused"] == true {
-        player.play_pause().unwrap();
+        player.play_pause();
     }
     poll_until(&player, &state, |_| {
         player.position().unwrap_or(0.0) > RESUMED_POSITION_SECONDS
@@ -277,7 +271,7 @@ fn a_frame_step_moves_one_frame_and_leaves_the_player_paused() {
         player.position().unwrap_or(0.0) > RESUMED_POSITION_SECONDS
     })
     .unwrap_or_else(|last| panic!("the package never started playing, last read {last}"));
-    player.play_pause().unwrap();
+    player.play_pause();
     poll_until(&player, &state, |metadata| metadata["paused"] == true)
         .unwrap_or_else(|last| panic!("play/pause did not pause, last read {last}"));
     let paused_at = player.position().unwrap();

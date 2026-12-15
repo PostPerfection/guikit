@@ -11,8 +11,8 @@ import {
 } from './preview.js';
 
 // The queue in play order: { directory, title }, the title being whatever the app
-// queued the row under until the package plays and mpv reports its composition
-// title.
+// queued the row under until the package plays and the player reports its
+// composition title.
 const playlist = [];
 
 let panel = null;
@@ -24,8 +24,7 @@ let playingIndex = -1;
 // loaded, which is what tells the queue to start the row playing.
 let startingRow = false;
 // Set once a poll has reported the end of the row playing now, which is the
-// advance decision: mpv's eof-reached can be cleared by a property change
-// elsewhere, so nothing may need it to still be true on a later poll.
+// advance decision, so nothing needs the flag to still be true on a later poll.
 let reachedEnd = false;
 // The directory the queue has just handed to the player, which is how a load it
 // made is told apart from one the app made.
@@ -49,8 +48,8 @@ export function initPlaylist(container, options = {}) {
 /// Queue a DCP or IMP directory as the last row. Nothing starts playing: a row
 /// plays when it is clicked, or when the queue reaches it. `title` is what to call
 /// the row, for an app that has a better name for the package than its directory,
-/// which is the fallback; either way mpv's composition title replaces it once the
-/// row plays.
+/// which is the fallback; either way the composition title the player reports
+/// replaces it once the row plays.
 export function addToPlaylist(directory, title) {
   playlist.push({ directory, title: title || directoryName(directory) });
   renderPlaylist();
@@ -146,12 +145,12 @@ function handleLoad(path) {
 function handleMetadata(meta) {
   if (playingIndex < 0) return;
   if (startingRow) {
-    // the flag still set means mpv is on the last frame of the row before this
-    // one, so nothing here applies to the row being started yet
+    // the flag still set means the player is on the last frame of the row before
+    // this one, so nothing here applies to the row being started yet
     if (meta.eof) return;
     startingRow = false;
-    // mpv pauses on the last frame of the row before this one, and that pause
-    // outlives the load, so the row needs one play/pause to get going
+    // an app's own loadPackage may leave the row paused, so it needs one
+    // play/pause to get going
     if (meta.paused) previewPlayPause();
   }
   useReportedTitle(meta.filename);
@@ -162,8 +161,8 @@ function handleMetadata(meta) {
 }
 
 // The composition title, which is only known once the package is loaded. A
-// package stating no title leaves mpv reporting the source it opened, and for a
-// multi-reel composition that is a long edl: uri rather than a name.
+// package stating no title leaves the player reporting the source it opened, and
+// for a multi-reel composition that is a long edl: uri rather than a name.
 function useReportedTitle(title) {
   const entry = playlist[playingIndex];
   if (!title || !entry || entry.title === title || title.includes('://')) return;
@@ -184,7 +183,7 @@ function directoryName(directory) {
   return parts[parts.length - 1] || directory;
 }
 
-// Titles come from a filesystem path or from mpv, so they cannot go into the row
+// Titles come from a filesystem path or from the player, so they cannot go into the row
 // markup as they are.
 function escapeText(text) {
   return String(text).replace(/[&<>"]/g, (character) => `&#${character.charCodeAt(0)};`);

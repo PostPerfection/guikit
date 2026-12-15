@@ -4,10 +4,7 @@
 //! Every command that talks to the player is `(async)`, which is what keeps its
 //! body off the app's main thread: a plain tauri command runs inline on the
 //! thread that dispatches the webview's IPC, and that is the thread the surface
-//! renders on. libmpv forbids a call that waits on its core from the thread
-//! driving the render context, and breaking that rule freezes both threads for
-//! good, because the core hands the decoder's buffer allocation to the render
-//! thread while the render thread waits for the core.
+//! renders on.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -19,23 +16,20 @@ use postkit::content_keys::ContentKeys;
 use postkit::grok_player::{
     DecodeScale as GrokDecodeScale, GrokPlayer, SubtitleSlot as GrokSubtitleSlot,
 };
-use postkit::mpv_render::{MpvRenderPlayer, OsdAssOverlay};
 use postkit::pipeline::EncodeRunOptions;
 use postkit::timeline::{join_subtitles, mpv_edl_uri, render_black, render_sound, Timeline};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 
 mod image_sequence;
-use image_sequence::{direct_dpx_frames, ImageSequence};
+use image_sequence::{direct_dpx_frames, image_sequence_source, image_sequence_source_in};
 
 mod overlays;
-use overlays::{overlay_drawing, OsdRectangle, OverlayDrawing};
 pub use overlays::{
     overlay_rectangles, ContentRectangle, OverlayRectangle, PreviewCrop, PreviewOverlays,
     SourceSize,
 };
 
-#[cfg(feature = "g2g")]
 mod g2g;
 
 mod player;
@@ -53,86 +47,26 @@ use timeline_preview::{
     TIMELINE_RENDER_PROGRESS_EVENT,
 };
 
-/// The OSD overlay the QC drawings occupy. Ids belong to the libmpv client, so
-/// this one is the app's alone.
-const QC_OVERLAY_ID: i64 = 1;
-/// Where mpv drew the picture on the surface it last rendered: the size of that
-/// surface, and the bars it left around the picture.
-const OSD_WIDTH_PROPERTY: &str = "osd-dimensions/w";
-const OSD_HEIGHT_PROPERTY: &str = "osd-dimensions/h";
-const OSD_MARGIN_LEFT_PROPERTY: &str = "osd-dimensions/ml";
-const OSD_MARGIN_TOP_PROPERTY: &str = "osd-dimensions/mt";
-const OSD_MARGIN_RIGHT_PROPERTY: &str = "osd-dimensions/mr";
-const OSD_MARGIN_BOTTOM_PROPERTY: &str = "osd-dimensions/mb";
-/// Options handed to the libavcodec decoder when it opens.
-const DECODER_OPTIONS_PROPERTY: &str = "vd-lavc-o";
-/// The file mpv currently has loaded, which a decode scale change reloads.
-const PATH_PROPERTY: &str = "path";
-const PAUSE_PROPERTY: &str = "pause";
-/// The picture size the demuxer reports for the current video track, which is
-/// what the container declares rather than what came out of the decoder.
-const SOURCE_WIDTH_PROPERTY: &str = "current-tracks/video/demux-w";
-const SOURCE_HEIGHT_PROPERTY: &str = "current-tracks/video/demux-h";
-/// The size of the frame the decoder emitted, which the decode scale shrinks
-/// only where the decoder implements lowres.
-const DECODED_WIDTH_PROPERTY: &str = "video-params/w";
-const DECODED_HEIGHT_PROPERTY: &str = "video-params/h";
-// the frame size after mpv's video filters, the decoded size while there are none
-const FILTERED_WIDTH_PROPERTY: &str = "video-out-params/w";
-const FILTERED_HEIGHT_PROPERTY: &str = "video-out-params/h";
-// mpv replaces a filter added under a label it already has
-const PICTURE_FILTERS_LABEL: &str = "@picturefilters";
-const HARDWARE_DECODING_PROPERTY: &str = "hwdec";
-const HARDWARE_DECODING_OFF: &str = "no";
-const HARDWARE_DECODING_COPY: &str = "auto-copy-safe";
 const NO_PICTURE_FILTERS_ON_GROK: &str = "the grok player has no picture filter chain";
-/// How many tracks the loaded file has, all types counted together.
-const TRACK_COUNT_PROPERTY: &str = "track-list/count";
-/// The external subtitle files a reload has to load again, as a per-file option.
-const SUBTITLE_FILES_OPTION: &str = "sub-files";
-/// mpv's list separator, which the option value above is joined with.
-#[cfg(target_os = "windows")]
-const SUBTITLE_FILE_SEPARATOR: &str = ";";
-#[cfg(not(target_os = "windows"))]
-const SUBTITLE_FILE_SEPARATOR: &str = ":";
-/// `sub-add` flag that loads a file without selecting it, so each track lands in
-/// the slot chosen for it rather than in whichever one mpv prefers.
-const ADD_TRACK_UNSELECTED: &str = "auto";
-
 const DROPPED_FRAMES_FIELD: &str = "dropped_frames";
 const DELAYED_FRAMES_FIELD: &str = "delayed_frames";
 const CACHE_SECONDS_FIELD: &str = "cache_seconds";
 const DECODER_FPS_FIELD: &str = "decoder_fps";
 const CONTAINER_FPS_FIELD: &str = "container_fps";
-/// The HUD fields added to the metadata poll, and the mpv property behind each.
-const HUD_COUNTER_PROPERTIES: [(&str, &str); 5] = [
-    (DROPPED_FRAMES_FIELD, "frame-drop-count"),
-    (DELAYED_FRAMES_FIELD, "vo-delayed-frame-count"),
-    (CACHE_SECONDS_FIELD, "demuxer-cache-duration"),
-    (DECODER_FPS_FIELD, "estimated-vf-fps"),
-    (CONTAINER_FPS_FIELD, "container-fps"),
-];
-
-/// The metadata field the page's playlist advances on, and the mpv property
-/// behind it. mpv only holds this true, paused on the last frame, because
-/// postkit's player starts mpv with `keep-open` on.
+/// The metadata field the page's playlist advances on.
 const EOF_FIELD: &str = "eof";
-const EOF_PROPERTY: &str = "eof-reached";
-// the size of the frame mpv shows, after the picture filters when they are set
-const SHOWN_FRAME_SIZE_PROPERTIES: [(&str, &str); 2] = [
-    ("shown_frame_width", FILTERED_WIDTH_PROPERTY),
-    ("shown_frame_height", FILTERED_HEIGHT_PROPERTY),
-];
+// the size of the frame shown, after the picture filters when they are set
+const SHOWN_FRAME_SIZE_FIELDS: [&str; 2] = ["shown_frame_width", "shown_frame_height"];
 // the source channel levels the page's meter draws, null while the meter is off
 const AUDIO_LEVELS_FIELD: &str = "audio_levels";
-// under the app's cache folder: the timeline's sound, its joined subtitles for mpv, the black for its gaps
+// under the app's cache folder: the timeline's sound, its joined subtitles, the black for its gaps
 const TIMELINE_WORK_DIRECTORY: &str = "preview-timeline";
 const TIMELINE_SOUND_FILE: &str = "timeline-sound.wav";
 const TIMELINE_SUBTITLE_FILE: &str = "timeline-subtitles.srt";
 const TIMELINE_BLACK_FILE: &str = "timeline-black.mkv";
 const TIMELINE_BLACK_DIRECTORY: &str = "timeline-black";
 // the rendered stretches, kept across loads unlike the files above
-const TIMELINE_MPV_STRETCHES_DIRECTORY: &str = "timeline-stretches-mpv";
+const TIMELINE_G2G_STRETCHES_DIRECTORY: &str = "timeline-stretches-g2g";
 const TIMELINE_GROK_STRETCHES_DIRECTORY: &str = "timeline-stretches-grok";
 
 #[cfg(target_os = "linux")]
@@ -157,23 +91,16 @@ enum PreviewSurface {
     Unavailable(String),
 }
 
-/// The player and what the page has set on it that mpv itself does not keep for
-/// us: the decode scale, the subtitle files a reload has to load again, the size
-/// of the picture the overlays are measured against, the overlays the page asked
-/// for and the drawing they are on the player as.
+/// The player and what the page has set on it that the players do not keep:
+/// the decode scale, the overlays the page asked for and the rectangles sent to
+/// grok for them.
 pub struct PreviewPlayer {
     surface: PreviewSurface,
     decode_scale: Mutex<DecodeScale>,
-    subtitle_tracks: Mutex<SubtitleTracks>,
-    source_size: Mutex<Option<SourceSize>>,
     overlays: Mutex<PreviewOverlays>,
-    drawn_overlay: Mutex<Option<OverlayDrawing>>,
     sent_rectangles: Mutex<Option<Vec<OverlayRectangle>>>,
     stereo_output: Mutex<player_controls::StereoMode>,
-    picture_filters: Mutex<Option<Vec<String>>>,
-    hardware_decoding_before_filters: Mutex<Option<String>>,
     timeline: Mutex<Option<LoadedTimeline>>,
-    image_sequence: Mutex<Option<ImageSequence>>,
     timeline_generation: AtomicU64,
     // held through a timeline load, so two renders never write one cache folder
     timeline_load: Mutex<()>,
@@ -186,38 +113,14 @@ impl PreviewPlayer {
         PreviewPlayer {
             surface,
             decode_scale: Mutex::new(DecodeScale::default()),
-            subtitle_tracks: Mutex::new(SubtitleTracks::default()),
-            source_size: Mutex::new(None),
             overlays: Mutex::new(PreviewOverlays::default()),
-            drawn_overlay: Mutex::new(None),
             sent_rectangles: Mutex::new(None),
             stereo_output: Mutex::new(player_controls::StereoMode::default()),
-            picture_filters: Mutex::new(None),
-            hardware_decoding_before_filters: Mutex::new(None),
             timeline: Mutex::new(None),
-            image_sequence: Mutex::new(None),
             timeline_generation: AtomicU64::new(0),
             timeline_load: Mutex::new(()),
             timeline_render_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
         }
-    }
-
-    /// The size the overlays measure against, read again every time so a reloaded
-    /// track is measured as itself. mpv reports no size at all for the moment a
-    /// reload takes, and the page sends the overlays inside it, so the last size
-    /// read stands until another one arrives.
-    fn source_size(&self, player: &MpvRenderPlayer) -> Option<SourceSize> {
-        let decode_scale = *self.decode_scale.lock().unwrap();
-        let read = if self.picture_filters_set() {
-            read_size(player, FILTERED_WIDTH_PROPERTY, FILTERED_HEIGHT_PROPERTY)
-        } else {
-            read_source_size(player, decode_scale)
-        };
-        let mut remembered = self.source_size.lock().unwrap();
-        if let Some(size) = read {
-            *remembered = Some(size);
-        }
-        *remembered
     }
 
     fn player(&self) -> Result<&Player, String> {
@@ -233,27 +136,6 @@ impl PreviewPlayer {
         if let Ok(player) = self.player() {
             player.grok().shutdown();
         }
-    }
-
-    pub fn mpv_version(&self) -> String {
-        self.player()
-            .and_then(|player| player.mpv().get_property_string("mpv-version"))
-            .unwrap_or_else(|_| postkit::mpv_render::client_api_version())
-    }
-
-    /// Loading or stopping takes mpv's external subtitle tracks with it, so the
-    /// track ids held here would name tracks that no longer exist, and the size
-    /// held here would be another file's.
-    fn forget_loaded_file(&self, mpv: &MpvRenderPlayer) -> Result<(), String> {
-        *self.subtitle_tracks.lock().unwrap() = SubtitleTracks::default();
-        *self.source_size.lock().unwrap() = None;
-        *self.image_sequence.lock().unwrap() = None;
-        // mpv keeps its video filters across loads
-        set_picture_filters(mpv, self, None)
-    }
-
-    fn picture_filters_set(&self) -> bool {
-        self.picture_filters.lock().unwrap().is_some()
     }
 }
 
@@ -358,36 +240,16 @@ pub fn preview_load(
             && postkit::encode::detect_input_type(path) == postkit::encode::InputType::ImageSequence
         {
             let cancel = state.start_timeline_render();
-            let sequence = ImageSequence::from_directory(path, fps)?;
+            let source = image_sequence_source_in(path, fps)?;
             return state.load_unless_cancelled(&cancel, || {
                 state.clear_timeline();
-                load_image_sequence(player, &state, sequence, play_state)
+                player.load_g2g(source, play_state)
             });
         }
     }
     state.clear_timeline();
-    state.forget_loaded_file(player.mpv())?;
     send_decode_scale_to_grok(player, &state);
     player.load_source_with_packages(&file_path, keys, &other_packages, play_state)
-}
-
-fn load_image_sequence(
-    player: &Player,
-    state: &PreviewPlayer,
-    sequence: ImageSequence,
-    play_state: PlayState,
-) -> Result<(), String> {
-    state.forget_loaded_file(player.mpv())?;
-    #[cfg(feature = "g2g")]
-    if player.chosen_g2g().is_some() {
-        return player.load_g2g(sequence.g2g_source(), play_state);
-    }
-    let mut file_options =
-        reload_file_options(play_state.is_paused(), None, &SubtitleTracks::default());
-    sequence.append_file_options(&mut file_options);
-    player.load_mpv_uri(&sequence.uri(), &file_options)?;
-    *state.image_sequence.lock().unwrap() = Some(sequence);
-    Ok(())
 }
 
 #[derive(Serialize)]
@@ -436,7 +298,7 @@ pub fn preview_cancel_timeline_render(state: tauri::State<'_, PreviewPlayer>) {
     state.cancel_timeline_render();
 }
 
-// the generation the grok timeline's ticker follows, None on mpv
+// the generation the grok timeline's ticker follows, None on g2g
 fn load_timeline(
     player: &Player,
     state: &PreviewPlayer,
@@ -454,12 +316,10 @@ fn load_timeline(
     refuse_misplaced_options(&timeline, options)?;
     let used_stretches = options.map(|_| match backend {
         Backend::Grok => TIMELINE_GROK_STRETCHES_DIRECTORY,
-        Backend::Mpv => TIMELINE_MPV_STRETCHES_DIRECTORY,
-        #[cfg(feature = "g2g")]
-        Backend::G2g => unreachable!("timeline_backend picks grok or mpv"),
+        Backend::G2g => TIMELINE_G2G_STRETCHES_DIRECTORY,
     });
     for stretches in [
-        TIMELINE_MPV_STRETCHES_DIRECTORY,
+        TIMELINE_G2G_STRETCHES_DIRECTORY,
         TIMELINE_GROK_STRETCHES_DIRECTORY,
     ] {
         if used_stretches != Some(stretches) {
@@ -482,7 +342,7 @@ fn load_timeline(
         )?;
         return Ok(Some(generation));
     }
-    load_mpv_timeline(
+    load_g2g_timeline(
         player, state, &timeline, work_dir, render, &cancel, play_state,
     )?;
     Ok(None)
@@ -526,7 +386,7 @@ fn load_grok_timeline(
     })
 }
 
-fn load_mpv_timeline(
+fn load_g2g_timeline(
     player: &Player,
     state: &PreviewPlayer,
     timeline: &Timeline,
@@ -542,11 +402,11 @@ fn load_mpv_timeline(
             postkit::timeline::SoundTrack::Override(sound) => Some(sound.as_path()),
             postkit::timeline::SoundTrack::PerClip => None,
         };
-        let sequence = ImageSequence::new(&frames, timeline.fps, sound)?;
+        let source = image_sequence_source(frames, timeline.fps, sound)?;
         return state.load_unless_cancelled(cancel, || {
-            load_image_sequence(player, state, sequence, play_state)?;
+            player.load_g2g(source, play_state)?;
             state.install_timeline(
-                TimelinePlayback::Mpv(TimelineFrames::of(timeline)),
+                TimelinePlayback::G2g(TimelineFrames::of(timeline)),
                 Vec::new(),
             );
             Ok(())
@@ -558,7 +418,7 @@ fn load_mpv_timeline(
         render_mpv_preview_stretches(
             timeline,
             options,
-            &work_dir.join(TIMELINE_MPV_STRETCHES_DIRECTORY),
+            &work_dir.join(TIMELINE_G2G_STRETCHES_DIRECTORY),
             cancel,
             on_progress,
         )
@@ -574,36 +434,25 @@ fn load_mpv_timeline(
     };
     let uri = mpv_edl_uri(timeline, sound.as_deref(), black.as_deref(), &rendered)?;
     state.load_unless_cancelled(cancel, || {
-        state.forget_loaded_file(player.mpv())?;
-        let file_options = {
-            let mut tracks = state.subtitle_tracks.lock().unwrap();
-            tracks.subtitle.file_path = subtitle.as_ref().map(|path| path.display().to_string());
-            reload_file_options(play_state.is_paused(), None, &tracks)
+        let source = g2g::G2gSource::File {
+            source: uri,
+            title: None,
         };
-        #[cfg(feature = "g2g")]
-        if let Some(g2g) = player.chosen_g2g() {
-            let source = g2g::G2gSource::File {
-                source: uri.clone(),
-                title: None,
-            };
-            player.load_g2g(source, play_state)?;
-            if let Some(subtitle) = &subtitle {
-                g2g.set_subtitle_file(SubtitleTrackSlot::Subtitle, Some(subtitle))?;
-            }
-        } else {
-            player.load_mpv_uri(&uri, &file_options)?;
+        player.load_g2g(source, play_state)?;
+        if let Some(subtitle) = &subtitle {
+            player
+                .g2g()
+                .set_subtitle_file(SubtitleTrackSlot::Subtitle, Some(subtitle))?;
         }
-        #[cfg(not(feature = "g2g"))]
-        player.load_mpv_uri(&uri, &file_options)?;
         state.install_timeline(
-            TimelinePlayback::Mpv(TimelineFrames::of(timeline)),
+            TimelinePlayback::G2g(TimelineFrames::of(timeline)),
             vec![sound_file, subtitle_file, black_file],
         );
         Ok(())
     })
 }
 
-// a source the grok player does not take plays on mpv, where content keys do not apply
+// a source the grok player does not take plays on g2g, where content keys do not apply
 #[tauri::command(async)]
 pub fn preview_needs_content_keys(path: String) -> Result<bool, String> {
     let source = Path::new(&path);
@@ -618,7 +467,7 @@ pub fn preview_needs_content_keys(path: String) -> Result<bool, String> {
     }
 }
 
-// a scale set while mpv was on screen never reached grok
+// a scale set while g2g was on screen never reached grok
 fn send_decode_scale_to_grok(player: &Player, state: &PreviewPlayer) {
     let scale = *state.decode_scale.lock().unwrap();
     player.grok().set_decode_scale(scale.grok_decode_scale());
@@ -626,7 +475,8 @@ fn send_decode_scale_to_grok(player: &Player, state: &PreviewPlayer) {
 
 #[tauri::command(async)]
 pub fn preview_play_pause(state: tauri::State<'_, PreviewPlayer>) -> Result<(), String> {
-    state.player()?.play_pause()
+    state.player()?.play_pause();
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -648,10 +498,6 @@ pub fn preview_seek_absolute(
     state.player()?.seek_absolute(seconds)
 }
 
-/// mpv's frame steps, which both pause playback.
-const FRAME_STEP: &str = "frame-step";
-const FRAME_BACK_STEP: &str = "frame-back-step";
-
 #[tauri::command(async)]
 pub fn preview_frame_step(state: tauri::State<'_, PreviewPlayer>) -> Result<(), String> {
     state.player()?.frame_step()
@@ -671,8 +517,8 @@ fn stop_preview(state: &PreviewPlayer) -> Result<(), String> {
     state.cancel_timeline_render();
     let player = state.player()?;
     state.clear_timeline();
-    state.forget_loaded_file(player.mpv())?;
-    player.stop()
+    player.stop();
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -710,46 +556,20 @@ fn poll_metadata(player: &Player, state: &PreviewPlayer) -> Result<String, Strin
 }
 
 fn backend_metadata(player: &Player, state: &PreviewPlayer) -> Result<String, String> {
-    #[cfg(feature = "g2g")]
-    if let Some(g2g) = player.active_g2g() {
-        g2g.apply_overlays(state);
-        return g2g.metadata_json();
+    if player.active() == Backend::G2g {
+        player.g2g().apply_overlays(state);
+        return player.g2g().metadata_json();
     }
-    if player.active() == Backend::Grok {
-        apply_grok_overlays(player.grok(), state);
-        let levels = audio_levels_json(player.grok().audio_levels())?;
-        return with_extra_fields(
-            &player.grok().metadata_json(),
-            &[(AUDIO_LEVELS_FIELD, levels)],
-        );
-    }
-    apply_overlays(player.mpv(), state)?;
-    player_metadata(player.mpv())
+    apply_grok_overlays(player.grok(), state);
+    let levels = audio_levels_json(player.grok().audio_levels())?;
+    with_extra_fields(
+        &player.grok().metadata_json(),
+        &[(AUDIO_LEVELS_FIELD, levels)],
+    )
 }
 
 fn audio_levels_json(levels: Option<Vec<ChannelLevel>>) -> Result<String, String> {
     serde_json::to_string(&levels).map_err(|error| error.to_string())
-}
-
-fn player_metadata(player: &MpvRenderPlayer) -> Result<String, String> {
-    let mut fields: Vec<(&str, String)> = HUD_COUNTER_PROPERTIES
-        .iter()
-        .map(|(field, property)| (*field, json_number(player.get_property_f64(property).ok())))
-        .collect();
-    fields.extend(
-        SHOWN_FRAME_SIZE_PROPERTIES
-            .iter()
-            .map(|(field, property)| (*field, json_number(player.get_property_f64(property).ok()))),
-    );
-    fields.push((
-        EOF_FIELD,
-        json_bool(player.get_property_bool(EOF_PROPERTY).ok()),
-    ));
-    fields.push((
-        AUDIO_LEVELS_FIELD,
-        audio_levels_json(player.audio_levels())?,
-    ));
-    with_extra_fields(&player.get_metadata()?, &fields)
 }
 
 #[tauri::command(async)]
@@ -762,7 +582,6 @@ pub fn preview_load_dcp(
     let keys = resolve_content_keys(content_keys)?;
     let player = state.player()?;
     state.clear_timeline();
-    state.forget_loaded_file(player.mpv())?;
     send_decode_scale_to_grok(player, &state);
     player.load_package_dir(&dir_path, keys)
 }
@@ -773,25 +592,16 @@ pub fn preview_set_overlays(
     overlays: PreviewOverlays,
     state: tauri::State<'_, PreviewPlayer>,
 ) -> Result<(), String> {
-    install_overlays(overlays, state.player()?, &state)
+    install_overlays(overlays, state.player()?, &state);
+    Ok(())
 }
 
-fn install_overlays(
-    overlays: PreviewOverlays,
-    player: &Player,
-    state: &PreviewPlayer,
-) -> Result<(), String> {
+fn install_overlays(overlays: PreviewOverlays, player: &Player, state: &PreviewPlayer) {
     *state.overlays.lock().unwrap() = overlays;
-    #[cfg(feature = "g2g")]
-    if let Some(g2g) = player.active_g2g() {
-        g2g.apply_overlays(state);
-        return Ok(());
+    match player.active() {
+        Backend::Grok => apply_grok_overlays(player.grok(), state),
+        Backend::G2g => player.g2g().apply_overlays(state),
     }
-    if player.active() == Backend::Grok {
-        apply_grok_overlays(player.grok(), state);
-        return Ok(());
-    }
-    apply_overlays(player.mpv(), state)
 }
 
 // grok draws these into the frame it composes
@@ -818,39 +628,6 @@ fn grok_source_size(player: &GrokPlayer) -> Option<SourceSize> {
     SourceSize::new(f64::from(width), f64::from(height))
 }
 
-/// Put the overlays the page asked for on the player, measured against the
-/// picture and where it sits on the surface as they are now. The drawing already
-/// installed is remembered, so a poll that finds nothing moved sends nothing.
-fn apply_overlays(player: &MpvRenderPlayer, state: &PreviewPlayer) -> Result<(), String> {
-    let mut overlays = *state.overlays.lock().unwrap();
-    // the filtered frame has had the crop taken off already
-    if state.picture_filters_set() {
-        overlays.crop_visible = false;
-    }
-    let mut drawn = state.drawn_overlay.lock().unwrap();
-    if !overlays.any() && drawn.is_none() {
-        return Ok(());
-    }
-    let wanted = overlay_drawing(
-        &overlays,
-        state.source_size(player),
-        read_osd_rectangle(player),
-    );
-    if *drawn == wanted {
-        return Ok(());
-    }
-    player.set_osd_overlay(
-        QC_OVERLAY_ID,
-        wanted.as_ref().map(|drawing| OsdAssOverlay {
-            events: &drawing.events,
-            play_res_x: drawing.play_res_x,
-            play_res_y: drawing.play_res_y,
-        }),
-    )?;
-    *drawn = wanted;
-    Ok(())
-}
-
 // the build's ffmpeg filters, to show the frame the build writes
 #[tauri::command(async)]
 pub fn preview_set_picture_filters(
@@ -864,127 +641,15 @@ pub fn preview_set_picture_filters(
             None => Ok(()),
         };
     }
-    #[cfg(feature = "g2g")]
-    if let Some(g2g) = player.active_g2g() {
-        g2g.set_picture_filters(filters.as_deref())?;
-        g2g.apply_overlays(&state);
-        return Ok(());
-    }
-    set_picture_filters(player.mpv(), &state, filters)?;
-    apply_overlays(player.mpv(), &state)
+    player.g2g().set_picture_filters(filters.as_deref())?;
+    player.g2g().apply_overlays(&state);
+    Ok(())
 }
 
 // grok has no filter chain
 #[tauri::command(async)]
 pub fn preview_takes_picture_filters(path: String) -> bool {
     !GrokPlayer::accepts(Path::new(&path))
-}
-
-// an empty chain is a source already at the build's raster
-fn set_picture_filters(
-    player: &MpvRenderPlayer,
-    state: &PreviewPlayer,
-    filters: Option<Vec<String>>,
-) -> Result<(), String> {
-    let mut installed = state.picture_filters.lock().unwrap();
-    let wanted_graph = filters.as_ref().filter(|chain| !chain.is_empty());
-    let installed_graph = installed.as_ref().is_some_and(|chain| !chain.is_empty());
-    match wanted_graph {
-        Some(chain) if installed_graph => {
-            player.command(&["vf", "add", &picture_filter_entry(chain)])?
-        }
-        Some(chain) => add_first_picture_filters(player, state, chain)?,
-        None if installed_graph => {
-            player.command(&["vf", "remove", PICTURE_FILTERS_LABEL])?;
-            restore_hardware_decoding(player, state)?;
-        }
-        None => {}
-    }
-    *installed = filters;
-    Ok(())
-}
-
-// mpv's lavfi graph takes software frames only
-fn add_first_picture_filters(
-    player: &MpvRenderPlayer,
-    state: &PreviewPlayer,
-    chain: &[String],
-) -> Result<(), String> {
-    let hardware_decoding = player.get_property_string(HARDWARE_DECODING_PROPERTY)?;
-    if hardware_decoding != HARDWARE_DECODING_OFF {
-        player.set_property(HARDWARE_DECODING_PROPERTY, HARDWARE_DECODING_COPY)?;
-    }
-    *state.hardware_decoding_before_filters.lock().unwrap() = Some(hardware_decoding);
-    let added = player.command(&["vf", "add", &picture_filter_entry(chain)]);
-    if added.is_err() {
-        restore_hardware_decoding(player, state)?;
-    }
-    added
-}
-
-fn restore_hardware_decoding(
-    player: &MpvRenderPlayer,
-    state: &PreviewPlayer,
-) -> Result<(), String> {
-    let hardware_decoding = state
-        .hardware_decoding_before_filters
-        .lock()
-        .unwrap()
-        .take()
-        .ok_or("the picture filters went on without recording the hwdec they replaced")?;
-    player.set_property(HARDWARE_DECODING_PROPERTY, &hardware_decoding)
-}
-
-// mpv reads everything between the brackets as one lavfi graph
-fn picture_filter_entry(chain: &[String]) -> String {
-    format!("{PICTURE_FILTERS_LABEL}:lavfi=[{}]", chain.join(","))
-}
-
-/// Where mpv put the picture on the surface, which it only knows once it has
-/// rendered a frame there.
-fn read_osd_rectangle(player: &MpvRenderPlayer) -> Option<OsdRectangle> {
-    Some(OsdRectangle {
-        width: player.get_property_f64(OSD_WIDTH_PROPERTY).ok()?,
-        height: player.get_property_f64(OSD_HEIGHT_PROPERTY).ok()?,
-        margin_left: player.get_property_f64(OSD_MARGIN_LEFT_PROPERTY).ok()?,
-        margin_top: player.get_property_f64(OSD_MARGIN_TOP_PROPERTY).ok()?,
-        margin_right: player.get_property_f64(OSD_MARGIN_RIGHT_PROPERTY).ok()?,
-        margin_bottom: player.get_property_f64(OSD_MARGIN_BOTTOM_PROPERTY).ok()?,
-    })
-}
-
-fn read_source_size(player: &MpvRenderPlayer, decode_scale: DecodeScale) -> Option<SourceSize> {
-    resolve_source_size(
-        read_size(player, SOURCE_WIDTH_PROPERTY, SOURCE_HEIGHT_PROPERTY),
-        read_size(player, DECODED_WIDTH_PROPERTY, DECODED_HEIGHT_PROPERTY),
-        decode_scale,
-    )
-}
-
-/// The size the crop is measured against: what the container declares, which no
-/// decode scale changes, or the decoded frame where it declares nothing.
-fn resolve_source_size(
-    demuxed: Option<SourceSize>,
-    decoded: Option<SourceSize>,
-    decode_scale: DecodeScale,
-) -> Option<SourceSize> {
-    if demuxed.is_some() {
-        return demuxed;
-    }
-    // nothing declared for this source, so take the decoded frame as having
-    // been shrunk by the decode scale, which only holds for a decoder that
-    // implements lowres
-    decoded?.scaled_by(decode_scale.frame_divisor())
-}
-
-fn read_size(
-    player: &MpvRenderPlayer,
-    width_property: &str,
-    height_property: &str,
-) -> Option<SourceSize> {
-    let width = player.get_property_f64(width_property).ok()?;
-    let height = player.get_property_f64(height_property).ok()?;
-    SourceSize::new(width, height)
 }
 
 /// How much of the picture the decoder reconstructs. JPEG 2000 drops DWT levels
@@ -999,25 +664,6 @@ pub enum DecodeScale {
 }
 
 impl DecodeScale {
-    /// libavcodec's `lowres` level, which halves each dimension per step.
-    fn lowres_level(self) -> u32 {
-        match self {
-            DecodeScale::Full => 0,
-            DecodeScale::Half => 1,
-            DecodeScale::Quarter => 2,
-        }
-    }
-
-    fn decoder_option_value(self) -> String {
-        format!("lowres={}", self.lowres_level())
-    }
-
-    /// What a decoder that implements lowres makes the frame smaller by.
-    fn frame_divisor(self) -> f64 {
-        f64::from(1u32 << self.lowres_level())
-    }
-
-    #[cfg(feature = "g2g")]
     fn g2g_lowres(self) -> g2g_player::Lowres {
         match self {
             DecodeScale::Full => g2g_player::Lowres::Full,
@@ -1047,63 +693,10 @@ pub fn preview_set_decode_scale(
         player.grok().set_decode_scale(scale.grok_decode_scale());
         return Ok(());
     }
-    #[cfg(feature = "g2g")]
-    if let Some(g2g) = player.active_g2g() {
-        return g2g.set_decode_scale(scale.g2g_lowres());
-    }
-    let mpv = player.mpv();
-    mpv.set_property(DECODER_OPTIONS_PROPERTY, &scale.decoder_option_value())?;
-    // lowres is read when the decoder opens, so the file has to be loaded again
-    let Ok(path) = mpv.get_property_string(PATH_PROPERTY) else {
-        return Ok(());
-    };
-    let paused = mpv.get_property_bool(PAUSE_PROPERTY).unwrap_or(true);
-    let tracks = state.subtitle_tracks.lock().unwrap();
-    let mut file_options = reload_file_options(paused, mpv.get_position().ok(), &tracks);
-    if let Some(sequence) = state.image_sequence.lock().unwrap().as_ref() {
-        sequence.append_file_options(&mut file_options);
-    }
-    mpv.command(&["loadfile", &path, "replace", "0", &file_options])
+    player.g2g().set_decode_scale(scale.g2g_lowres())
 }
-
-/// The per-file options the reload carries. The subtitle files ride along with
-/// it because a `sub-add` sent straight after a `loadfile` is refused, the file
-/// not being loaded yet, and mpv hands the same ids back to the same files as
-/// long as the list keeps its order.
-fn reload_file_options(paused: bool, position: Option<f64>, tracks: &SubtitleTracks) -> String {
-    let mut options = format!("{PAUSE_PROPERTY}={}", yes_or_no(paused));
-    if let Some(position) = position {
-        options.push_str(&format!(",start={position}"));
-    }
-    let files: Vec<&str> = SUBTITLE_TRACK_SLOTS
-        .iter()
-        .filter_map(|slot| slot.state_in(tracks).file_path.as_deref())
-        .collect();
-    if !files.is_empty() {
-        options.push_str(&format!(
-            ",{SUBTITLE_FILES_OPTION}={}",
-            files.join(SUBTITLE_FILE_SEPARATOR)
-        ));
-    }
-    for slot in SUBTITLE_TRACK_SLOTS {
-        if let Some(track_id) = slot.state_in(tracks).track_id {
-            options.push_str(&format!(",{}={track_id}", slot.selection_property()));
-        }
-    }
-    options
-}
-
-fn yes_or_no(value: bool) -> &'static str {
-    if value {
-        "yes"
-    } else {
-        "no"
-    }
-}
-
-/// mpv's two subtitle slots. The secondary one renders at the top of the frame,
-/// which is where a caption track belongs while a subtitle track holds the
-/// bottom.
+/// The two subtitle slots. The caption slot renders at the top of the frame,
+/// while the subtitle slot holds the bottom.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SubtitleTrackSlot {
@@ -1111,26 +704,10 @@ pub enum SubtitleTrackSlot {
     Caption,
 }
 
-/// Both slots, in the order their files are handed to mpv, which is the order it
-/// numbers the tracks in.
 const SUBTITLE_TRACK_SLOTS: [SubtitleTrackSlot; 2] =
     [SubtitleTrackSlot::Subtitle, SubtitleTrackSlot::Caption];
 
 impl SubtitleTrackSlot {
-    fn selection_property(self) -> &'static str {
-        match self {
-            SubtitleTrackSlot::Subtitle => "sid",
-            SubtitleTrackSlot::Caption => "secondary-sid",
-        }
-    }
-
-    fn visibility_property(self) -> &'static str {
-        match self {
-            SubtitleTrackSlot::Subtitle => "sub-visibility",
-            SubtitleTrackSlot::Caption => "secondary-sub-visibility",
-        }
-    }
-
     fn state_in(self, tracks: &SubtitleTracks) -> &SubtitleTrackState {
         match self {
             SubtitleTrackSlot::Subtitle => &tracks.subtitle,
@@ -1152,7 +729,6 @@ impl SubtitleTrackSlot {
         }
     }
 
-    #[cfg(feature = "g2g")]
     fn g2g_slot(self) -> g2g_player::SubtitleSlot {
         match self {
             SubtitleTrackSlot::Subtitle => g2g_player::SubtitleSlot::Subtitle,
@@ -1170,15 +746,11 @@ struct SubtitleTracks {
 #[derive(Default)]
 struct SubtitleTrackState {
     file_path: Option<String>,
-    /// mpv's id for the loaded file, which `sub-remove` and the slot's selection
-    /// property both name it by.
-    track_id: Option<i64>,
 }
 
-/// Load a subtitle file into one of mpv's subtitle slots, or drop what is in it
-/// by passing no path. Only the formats libass reads natively work: SRT, ASS or
-/// SSA and WebVTT, so a wizard converts its subtitle XML to SRT first. A file
-/// has to be playing, since the track is added to it.
+/// Load a subtitle file into one of the subtitle slots, or drop what is in it by
+/// passing no path. g2g-player reads SRT, ASS or SSA, WebVTT and TTML, so a
+/// wizard converts its DCP subtitle XML to SRT first.
 #[tauri::command(async)]
 pub fn preview_set_subtitle_file(
     track: SubtitleTrackSlot,
@@ -1191,25 +763,13 @@ pub fn preview_set_subtitle_file(
             .grok()
             .set_subtitle_file(track.grok_slot(), file_path.as_deref().map(Path::new));
     }
-    #[cfg(feature = "g2g")]
-    if let Some(g2g) = player.active_g2g() {
-        g2g.set_subtitle_file(track, file_path.as_deref().map(Path::new))?;
-        // a file loaded into a slot toggled off earlier shows nothing
-        if file_path.is_some() {
-            g2g.set_subtitle_visibility(track, true);
-        }
-        return Ok(());
+    let g2g = player.g2g();
+    g2g.set_subtitle_file(track, file_path.as_deref().map(Path::new))?;
+    // a file loaded into a slot toggled off earlier shows nothing
+    if file_path.is_some() {
+        g2g.set_subtitle_visibility(track, true);
     }
-    let mpv = player.mpv();
-    let mut tracks = state.subtitle_tracks.lock().unwrap();
-    track.state_in_mut(&mut tracks).file_path = file_path.clone();
-    reload_subtitle_tracks(mpv, &mut tracks)?;
-    if file_path.is_none() {
-        return Ok(());
-    }
-    // the slot may have been toggled off earlier, and a file loaded into a
-    // hidden slot shows nothing
-    set_track_visibility(mpv, track, true)
+    Ok(())
 }
 
 /// Render or hide one of the subtitle slots, which leaves the track loaded.
@@ -1226,12 +786,8 @@ pub fn preview_set_subtitle_visibility(
             .set_subtitle_visibility(track.grok_slot(), visible);
         return Ok(());
     }
-    #[cfg(feature = "g2g")]
-    if let Some(g2g) = player.active_g2g() {
-        g2g.set_subtitle_visibility(track, visible);
-        return Ok(());
-    }
-    set_track_visibility(player.mpv(), track, visible)
+    player.g2g().set_subtitle_visibility(track, visible);
+    Ok(())
 }
 
 // the choice carries over to the compositions that follow
@@ -1248,57 +804,6 @@ pub fn preview_set_subtitle_language(
     player
         .grok()
         .set_subtitle_language(track.grok_slot(), &language)
-}
-
-fn set_track_visibility(
-    player: &MpvRenderPlayer,
-    track: SubtitleTrackSlot,
-    visible: bool,
-) -> Result<(), String> {
-    player.set_property(track.visibility_property(), yes_or_no(visible))
-}
-
-/// Take every loaded track off mpv and add the wanted ones back in slot order,
-/// so the ids mpv hands out follow that order however the page got here.
-fn reload_subtitle_tracks(
-    player: &MpvRenderPlayer,
-    tracks: &mut SubtitleTracks,
-) -> Result<(), String> {
-    let mut loaded: Vec<i64> = SUBTITLE_TRACK_SLOTS
-        .iter()
-        .filter_map(|slot| slot.state_in(tracks).track_id)
-        .collect();
-    // highest first, so a removal cannot renumber a track still to be removed
-    loaded.sort_unstable_by(|left, right| right.cmp(left));
-    for track_id in loaded {
-        player.command(&["sub-remove", &track_id.to_string()])?;
-    }
-    for slot in SUBTITLE_TRACK_SLOTS {
-        slot.state_in_mut(tracks).track_id = None;
-    }
-    for slot in SUBTITLE_TRACK_SLOTS {
-        let Some(file_path) = slot.state_in(tracks).file_path.clone() else {
-            continue;
-        };
-        player.command(&["sub-add", &file_path, ADD_TRACK_UNSELECTED])?;
-        let track_id = added_track_id(player)?;
-        player.set_property(slot.selection_property(), &track_id.to_string())?;
-        slot.state_in_mut(tracks).track_id = Some(track_id);
-    }
-    Ok(())
-}
-
-/// The id of the track just added, which `sub-add` appends to the track list.
-fn added_track_id(player: &MpvRenderPlayer) -> Result<i64, String> {
-    let count = read_track_number(player, TRACK_COUNT_PROPERTY)?;
-    read_track_number(player, &format!("track-list/{}/id", count - 1))
-}
-
-fn read_track_number(player: &MpvRenderPlayer, property: &str) -> Result<i64, String> {
-    let value = player.get_property_string(property)?;
-    value
-        .parse()
-        .map_err(|_| format!("property {property} is not a number: {value}"))
 }
 
 /// Append fields, already rendered as JSON values, to the metadata postkit
@@ -1337,10 +842,10 @@ mod backend_selection_tests;
 #[cfg(test)]
 mod end_of_file_tests;
 
-#[cfg(all(test, feature = "g2g"))]
+#[cfg(test)]
 mod timeline_tests;
 
-#[cfg(all(test, feature = "g2g"))]
+#[cfg(test)]
 mod g2g_software_render_tests;
 
 #[cfg(test)]
@@ -1373,155 +878,23 @@ mod picture_filters_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod grok_presenter_tests;
 
-#[cfg(all(test, target_os = "linux"))]
-mod render_thread_tests;
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn loaded_track(file_path: &str, track_id: i64) -> SubtitleTrackState {
-        SubtitleTrackState {
-            file_path: Some(file_path.to_string()),
-            track_id: Some(track_id),
-        }
-    }
-
     #[test]
-    fn decode_scale_maps_to_lowres_levels() {
-        assert_eq!(DecodeScale::Full.decoder_option_value(), "lowres=0");
-        assert_eq!(DecodeScale::Half.decoder_option_value(), "lowres=1");
-        assert_eq!(DecodeScale::Quarter.decoder_option_value(), "lowres=2");
-    }
-
-    #[test]
-    fn decode_scale_halves_the_frame_per_level() {
-        assert_eq!(DecodeScale::Full.frame_divisor(), 1.0);
-        assert_eq!(DecodeScale::Half.frame_divisor(), 2.0);
-        assert_eq!(DecodeScale::Quarter.frame_divisor(), 4.0);
-    }
-
-    /// The crop the job applies, in pixels off the edges of a 1920x1080 source.
-    const JOB_CROP: PreviewCrop = PreviewCrop {
-        left: 200,
-        right: 0,
-        top: 100,
-        bottom: 60,
-    };
-
-    /// The band that crop leaves on the left of an HD picture, which is the one
-    /// part of the drawing a wrongly measured source size would move.
-    const JOB_CROP_LEFT_BAND_ON_HD: &str = "m 0 0 l 200 0 l 200 1080 l 0 1080";
-
-    fn crop_drawing(source_size: Option<SourceSize>) -> Option<OverlayDrawing> {
-        overlay_drawing(
-            &PreviewOverlays {
-                crop: Some(JOB_CROP),
-                crop_visible: true,
-                ..Default::default()
-            },
-            source_size,
-            None,
-        )
-    }
-
-    #[test]
-    fn the_crop_draws_the_same_bands_at_every_decode_scale() {
-        let hd = SourceSize::new(1920.0, 1080.0);
-        let on_hd = crop_drawing(hd).unwrap();
-        assert!(
-            on_hd.events.contains(JOB_CROP_LEFT_BAND_ON_HD),
-            "{}",
-            on_hd.events
-        );
-        // a decoder that implements lowres hands back a smaller frame at each
-        // step, and one that does not hands back the same frame every time
-        for (decode_scale, decoded_width, decoded_height) in [
-            (DecodeScale::Full, 1920.0, 1080.0),
-            (DecodeScale::Half, 960.0, 540.0),
-            (DecodeScale::Half, 1920.0, 1080.0),
-            (DecodeScale::Quarter, 480.0, 270.0),
-            (DecodeScale::Quarter, 1920.0, 1080.0),
-        ] {
-            let source_size = resolve_source_size(
-                hd,
-                SourceSize::new(decoded_width, decoded_height),
-                decode_scale,
-            );
-            assert!(crop_drawing(source_size) == Some(on_hd.clone()));
-        }
-    }
-
-    #[test]
-    fn a_source_that_declares_no_size_falls_back_to_the_decoded_frame() {
-        let source_size =
-            resolve_source_size(None, SourceSize::new(960.0, 540.0), DecodeScale::Half);
-        let drawing = crop_drawing(source_size).unwrap();
-        assert!(
-            drawing.events.contains(JOB_CROP_LEFT_BAND_ON_HD),
-            "{}",
-            drawing.events
-        );
-        assert_eq!((drawing.play_res_x, drawing.play_res_y), (1920, 1080));
-    }
-
-    #[test]
-    fn a_crop_is_left_out_while_nothing_reports_a_size() {
-        assert!(resolve_source_size(None, None, DecodeScale::Full).is_none());
-        assert!(crop_drawing(None).is_none());
-    }
-
-    #[test]
-    fn a_reload_with_no_subtitles_keeps_the_position_and_pause() {
-        let options = reload_file_options(true, Some(1.5), &SubtitleTracks::default());
-        assert_eq!(options, "pause=yes,start=1.5");
-    }
-
-    #[test]
-    fn a_reload_loads_both_subtitle_files_back_into_their_slots() {
-        let tracks = SubtitleTracks {
-            subtitle: loaded_track("/subtitles.srt", 1),
-            caption: loaded_track("/captions.srt", 2),
-        };
-        let options = reload_file_options(false, Some(4.0), &tracks);
-        assert_eq!(
-            options,
-            format!(
-                "pause=no,start=4,sub-files=/subtitles.srt{SUBTITLE_FILE_SEPARATOR}/captions.srt,sid=1,secondary-sid=2"
-            )
-        );
-    }
-
-    #[test]
-    fn a_reload_carries_a_caption_track_on_its_own() {
-        let tracks = SubtitleTracks {
-            caption: loaded_track("/captions.srt", 1),
-            ..Default::default()
-        };
-        let options = reload_file_options(true, None, &tracks);
-        assert_eq!(options, "pause=yes,sub-files=/captions.srt,secondary-sid=1");
-    }
-
-    #[test]
-    fn a_subtitle_file_nothing_has_loaded_yet_is_left_out_of_the_reload() {
-        let tracks = SubtitleTracks {
-            subtitle: SubtitleTrackState {
-                file_path: Some("/subtitles.srt".to_string()),
-                track_id: None,
-            },
-            ..Default::default()
-        };
-        let options = reload_file_options(true, None, &tracks);
-        assert_eq!(options, "pause=yes,sub-files=/subtitles.srt");
-    }
-
-    #[test]
-    fn counters_are_null_until_mpv_reports_them() {
-        let fields: Vec<(&str, String)> = HUD_COUNTER_PROPERTIES
-            .iter()
-            .map(|(field, _)| (*field, json_number(None)))
-            .chain(std::iter::once((EOF_FIELD, json_bool(None))))
-            .collect();
+    fn counters_are_null_until_the_player_reports_them() {
+        let fields: Vec<(&str, String)> = [
+            DROPPED_FRAMES_FIELD,
+            DELAYED_FRAMES_FIELD,
+            CACHE_SECONDS_FIELD,
+            DECODER_FPS_FIELD,
+            CONTAINER_FPS_FIELD,
+        ]
+        .into_iter()
+        .map(|field| (field, json_number(None)))
+        .chain(std::iter::once((EOF_FIELD, json_bool(None))))
+        .collect();
         let metadata = with_extra_fields(
             r#"{"position": null, "duration": null, "paused": null, "filename": null}"#,
             &fields,
@@ -1534,7 +907,7 @@ mod tests {
     }
 
     #[test]
-    fn counters_carry_the_values_mpv_reports() {
+    fn counters_carry_the_values_the_player_reports() {
         let metadata = with_extra_fields(
             r#"{"position": 1.5}"#,
             &[

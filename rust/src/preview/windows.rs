@@ -40,11 +40,11 @@ const REDRAW_MESSAGE: u32 = WM_APP;
 const OPENGL_LIBRARY: PCWSTR = w!("opengl32.dll");
 
 /// A WGL window context draws into the default framebuffer rather than into one
-/// the toolkit owns, so mpv's render target is always zero.
+/// the toolkit owns, so the render target is always zero.
 const DEFAULT_FRAMEBUFFER: i32 = 0;
 
 /// The WGL default framebuffer has its origin at the bottom left, which is the
-/// orientation mpv already draws for.
+/// orientation the players draw without a flip.
 const FLIP_Y: bool = false;
 
 /// The only value `PIXELFORMATDESCRIPTOR` has ever been versioned with.
@@ -96,9 +96,8 @@ type WglChoosePixelFormatArb =
     unsafe extern "system" fn(HDC, *const i32, *const f32, u32, *mut i32, *mut u32) -> i32;
 type WglSwapIntervalExt = unsafe extern "system" fn(i32) -> i32;
 
-/// An inactive preview shrinks to this rather than being torn down: mpv's
-/// render context lives on the GL context, and advanced control needs the
-/// render loop still answering.
+/// An inactive preview shrinks to this rather than being torn down: the
+/// players' render contexts live on the GL context.
 const HIDDEN_SURFACE_SIZE: i32 = 1;
 
 /// `WM_PAINT` is answered with zero, and `WM_ERASEBKGND` with non-zero to claim
@@ -185,8 +184,8 @@ struct SurfaceRect {
 }
 
 pub struct EmbeddedPreview {
-    // The player is declared before the surface so that mpv's render context is
-    // freed while the GL context it was created with is still alive.
+    // The player is declared before the surface so that its render contexts are
+    // freed while the GL context they were created with is still alive.
     player: Arc<Player>,
     surface: Arc<GlSurface>,
     rect: Arc<Mutex<SurfaceRect>>,
@@ -237,15 +236,9 @@ pub fn attach(window: &tauri::Window) -> Result<EmbeddedPreview, String> {
     let scale_factor = window.scale_factor().map_err(|error| error.to_string())?;
     let surface = Arc::new(create_gl_surface(parent)?);
 
-    let player = Arc::new(Player::new()?);
-    // `create_gl_surface` left the GL context current on this thread. Windows
-    // has no native display handle to pass, so mpv negotiates hardware decode.
-    player.init_opengl(
-        resolve_gl_symbol,
-        ptr::null_mut(),
-        None,
-        surface.deep_colour,
-    )?;
+    let player = Arc::new(Player::default());
+    // `create_gl_surface` left the GL context current on this thread
+    player.init_opengl(resolve_gl_symbol, ptr::null_mut(), surface.deep_colour)?;
     eprintln!(
         "[preview] GL renderer: {} ({})",
         gl_string(GL_RENDERER),
@@ -266,7 +259,6 @@ pub fn attach(window: &tauri::Window) -> Result<EmbeddedPreview, String> {
     let app = window.app_handle().clone();
     let preview_window = surface.window.0 as isize;
     player.set_update_callback(move || {
-        // mpv calls this inline from set_update_callback while holding its render lock
         let posted = unsafe {
             PostMessageW(
                 Some(HWND(preview_window as *mut c_void)),
@@ -519,7 +511,7 @@ unsafe extern "system" fn preview_window_procedure(
     }
 }
 
-/// Redraw the frame mpv already has, for the window being uncovered or grown.
+/// Redraw the frame the player already has, for the window being uncovered or grown.
 /// `WM_PAINT` is delivered on the thread that owns the window, which is the
 /// main thread, so the render loop's threading rule already holds here.
 fn repaint(window: HWND) {
@@ -620,7 +612,6 @@ fn draw(surface: &GlSurface, player: &Player) {
     if let Err(error) = unsafe { SwapBuffers(surface.device_context) } {
         eprintln!("[preview] SwapBuffers failed: {error}");
     }
-    player.report_swap();
 }
 
 fn client_size(window: HWND) -> (i32, i32) {

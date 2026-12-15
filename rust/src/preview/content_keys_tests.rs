@@ -60,7 +60,7 @@ fn an_encrypted_package_plays_on_grok_with_its_keys() {
     let package = encrypted_package(directory.path());
     let package = package.to_string_lossy();
 
-    let player = Player::new().unwrap();
+    let player = Player::default();
     player.init_software().unwrap();
 
     let refusal = player.load_package_dir(&package, None).unwrap_err();
@@ -79,7 +79,7 @@ fn content_keys_for_a_g2g_source_are_refused() {
     let clip = directory.path().join("clip.mp4");
     write_clip(&clip, CLIP_SECONDS);
 
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
 
     let error = player
         .load_source(&clip.to_string_lossy(), Some(keys_file(directory.path())))

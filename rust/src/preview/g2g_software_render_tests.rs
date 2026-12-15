@@ -21,7 +21,7 @@ fn the_g2g_software_render_shows_the_picture_between_bars() {
     let clip = directory.path().join("coloured.mp4");
     let [red, green, blue] = CLIP_COLOUR;
     write_solid_clip(&clip, &format!("0x{red:02x}{green:02x}{blue:02x}"));
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     player.load_source(&clip.to_string_lossy(), None).unwrap();
     assert_eq!(player.active(), Backend::G2g);
 

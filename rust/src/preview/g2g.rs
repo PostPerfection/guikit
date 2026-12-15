@@ -17,20 +17,14 @@ use super::{
     audio_levels_json, json_bool, json_number, overlay_rectangles, with_extra_fields,
     OverlayRectangle, PreviewPlayer, SourceSize, SubtitleTrackSlot, SubtitleTracks,
     AUDIO_LEVELS_FIELD, CACHE_SECONDS_FIELD, CONTAINER_FPS_FIELD, DECODER_FPS_FIELD,
-    DELAYED_FRAMES_FIELD, DROPPED_FRAMES_FIELD, EOF_FIELD, SHOWN_FRAME_SIZE_PROPERTIES,
+    DELAYED_FRAMES_FIELD, DROPPED_FRAMES_FIELD, EOF_FIELD, SHOWN_FRAME_SIZE_FIELDS,
     SUBTITLE_TRACK_SLOTS,
 };
 
-const PLAYER_CHOICE_VARIABLE: &str = "GUIKIT_PLAYER";
-const MPV_CHOICE: &str = "mpv";
 const EDL_SCHEME: &str = "edl://";
 // a deep colour host framebuffer holds at least 10 bits a channel, the others 8
 const DEEP_COLOUR_BITS_PER_CHANNEL: u32 = 10;
 const EIGHT_BITS_PER_CHANNEL: u32 = 8;
-
-pub(super) fn g2g_chosen() -> bool {
-    std::env::var(PLAYER_CHOICE_VARIABLE).ok().as_deref() != Some(MPV_CHOICE)
-}
 
 struct RenderOnGlThread(GlRenderContext);
 
@@ -41,7 +35,7 @@ pub enum G2gSource {
     File {
         // a path or an edl:// uri
         source: String,
-        // mpv shows a forced composition title in place of the filename
+        // postkit::mpv::package_source gives a composition title, shown in place of the filename
         title: Option<String>,
     },
     ImageSequence {
@@ -58,7 +52,7 @@ pub struct G2gPlayer {
     loaded: Mutex<Option<G2gSource>>,
     pub(super) sent_overlay: Mutex<Vec<OverlayRectangle>>,
     picture_filters_set: Mutex<bool>,
-    // g2g-player drops its subtitle files on every load, as mpv does
+    // g2g-player drops its subtitle files on every load
     subtitle_files: Mutex<SubtitleTracks>,
 }
 
@@ -93,7 +87,7 @@ fn shown_rectangle(
 impl G2gPlayer {
     pub fn new() -> Self {
         G2gPlayer {
-            player: Player::new(),
+            player: Player::default(),
             render: Mutex::new(None),
             software_render: Mutex::new(None),
             loaded: Mutex::new(None),
@@ -198,7 +192,7 @@ impl G2gPlayer {
     }
 
     pub fn load(&self, source: G2gSource, paused: bool) -> Result<(), String> {
-        // guikit takes mpv's filters off before every load
+        // filters set for one source never carry over to the next
         self.set_picture_filters(None)?;
         let options = LoadOptions {
             start: None,
@@ -210,7 +204,7 @@ impl G2gPlayer {
         Ok(())
     }
 
-    // the file loads again at its position, as mpv's lowres is read when the decoder opens
+    // the file loads again at its position, as lowres is read when the decoder opens
     pub fn set_decode_scale(&self, lowres: Lowres) -> Result<(), String> {
         self.player.set_lowres(lowres);
         let loaded = self.loaded.lock().unwrap();
@@ -318,7 +312,6 @@ impl G2gPlayer {
         reached
     }
 
-    // the HUD fields of the metadata poll, from the g2g-player properties named as mpv's
     fn hud_counters(&self) -> [(&'static str, Option<f64>); 5] {
         let counter = |property| match self.player.property(property) {
             PropertyChange::FrameDropCount(count) | PropertyChange::DelayedFrameCount(count) => {
@@ -409,7 +402,7 @@ impl G2gPlayer {
         )
     }
 
-    // the speaker names mpv's audio-params/channels gives, numbered when the stream names none
+    // ffmpeg's speaker names, numbered when the stream names none
     fn channel_labels(&self, channel_count: usize) -> Vec<String> {
         let PropertyChange::AudioParams(params) = self.player.property(Property::AudioParams)
         else {
@@ -503,7 +496,7 @@ impl G2gPlayer {
             .map(|(field, value)| (field, json_number(value)))
             .collect();
         let shown = self.shown_picture_size();
-        let [(width_field, _), (height_field, _)] = SHOWN_FRAME_SIZE_PROPERTIES;
+        let [width_field, height_field] = SHOWN_FRAME_SIZE_FIELDS;
         fields.push((
             width_field,
             json_number(shown.map(|size| f64::from(size.width))),

@@ -39,7 +39,7 @@ const RED_MARGIN: u8 = 40;
 const COLOUR_TOLERANCE: u8 = 2;
 
 fn playing_package(package: &Path) -> (Player, PreviewPlayer, Vec<u8>) {
-    let player = Player::new().unwrap();
+    let player = Player::default();
     player.init_software().unwrap();
     player
         .load_package_dir(&package.to_string_lossy(), None)
@@ -179,8 +179,7 @@ fn a_crop_overlay_is_drawn_into_the_picture_the_grok_backend_composes() {
         },
         &player,
         &state,
-    )
-    .unwrap();
+    );
     assert!(
         state.sent_rectangles.lock().unwrap().is_some(),
         "no rectangles reached the grok player"

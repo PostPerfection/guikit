@@ -13,8 +13,6 @@ const PERCENT: f32 = 100.0;
 // the grok player's metadata fields the loaded picture is read from
 const SOURCE_FIELD: &str = "source";
 const STEREOSCOPIC_FIELD: &str = "stereoscopic";
-// unavailable while mpv has nothing loaded
-const MPV_PATH_PROPERTY: &str = "path";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -122,11 +120,11 @@ pub struct SubtitleControls {
     pub colour: Option<String>,
 }
 
-// the controls only reach the grok player, so a file on mpv looks and sounds the same
+// the controls only reach the grok player, so a file on g2g looks and sounds the same
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerControlOutcome {
-    pub mpv_file_unchanged: bool,
+    pub g2g_file_unchanged: bool,
 }
 
 // what is loaded, as far as which player controls reach it
@@ -134,7 +132,7 @@ pub struct PlayerControlOutcome {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum LoadedPicture {
     Nothing,
-    MpvFile,
+    G2gFile,
     // an AS-DCP package or track file, or bare codestreams
     Dcp { stereoscopic: bool },
     // AS-02, shown in the colour its track signals rather than through the monitor profile
@@ -183,7 +181,7 @@ impl SubtitleControls {
 
 fn outcome(player: &Player) -> PlayerControlOutcome {
     PlayerControlOutcome {
-        mpv_file_unchanged: player.active() == Backend::Mpv,
+        g2g_file_unchanged: player.active() == Backend::G2g,
     }
 }
 
@@ -296,19 +294,10 @@ pub fn preview_set_display_profile(
 }
 
 pub(super) fn loaded_picture(player: &Player) -> Result<LoadedPicture, String> {
-    #[cfg(feature = "g2g")]
-    if let Some(g2g) = player.active_g2g() {
-        return Ok(match g2g.is_loaded() {
-            true => LoadedPicture::MpvFile,
+    if player.active() == Backend::G2g {
+        return Ok(match player.g2g().is_loaded() {
+            true => LoadedPicture::G2gFile,
             false => LoadedPicture::Nothing,
-        });
-    }
-    if player.active() == Backend::Mpv {
-        let loaded = player.mpv().get_property_string(MPV_PATH_PROPERTY).is_ok();
-        return Ok(if loaded {
-            LoadedPicture::MpvFile
-        } else {
-            LoadedPicture::Nothing
         });
     }
     let metadata: serde_json::Value =
@@ -337,13 +326,9 @@ pub fn preview_sound_devices() -> Result<Vec<String>, String> {
 }
 
 // set on both players, so whichever plays the next load is metered
-pub(super) fn set_level_meter(player: &Player, enabled: bool) -> Result<(), String> {
+pub(super) fn set_level_meter(player: &Player, enabled: bool) {
     player.grok().set_level_meter(enabled);
-    #[cfg(feature = "g2g")]
-    if let Some(g2g) = player.chosen_g2g() {
-        g2g.set_level_meter(enabled);
-    }
-    player.mpv().set_level_meter(enabled)
+    player.g2g().set_level_meter(enabled);
 }
 
 #[tauri::command(async)]
@@ -351,7 +336,8 @@ pub fn preview_set_level_meter(
     enabled: bool,
     state: tauri::State<'_, PreviewPlayer>,
 ) -> Result<(), String> {
-    set_level_meter(state.player()?, enabled)
+    set_level_meter(state.player()?, enabled);
+    Ok(())
 }
 
 #[cfg(test)]

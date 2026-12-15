@@ -19,15 +19,10 @@ tempfile = "3"
 postkit = { git = "https://github.com/PostPerfection/postkit.git", features = [
     "grok-ffi",
     "icc",
-    "libmpv",
 ] }
-g2g-player = { git = "https://github.com/Glass2GlassHQ/glass2glass.git", optional = true, features = [
+g2g-player = { git = "https://github.com/Glass2GlassHQ/glass2glass.git", features = [
     "ffmpeg",
 ] }
-
-[features]
-default = ["g2g"]
-g2g = ["dep:g2g-player"]
 
 [dev-dependencies]
 # the backend selection test writes the J2K MXF the grok player is picked for
@@ -36,7 +31,7 @@ asdcplib = { git = "https://github.com/PostPerfection/asdcplib-rs.git", rev = "0
 lcms2 = "6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-g2g-player = { git = "https://github.com/Glass2GlassHQ/glass2glass.git", optional = true, features = [
+g2g-player = { git = "https://github.com/Glass2GlassHQ/glass2glass.git", features = [
     "alsa",
 ] }
 gtk = "0.18"
@@ -46,7 +41,7 @@ libc = "0.2"
 # versions match what tauri already links on each platform, so the app keeps a
 # single native stack rather than two copies of objc2 or windows
 [target.'cfg(target_os = "macos")'.dependencies]
-g2g-player = { git = "https://github.com/Glass2GlassHQ/glass2glass.git", optional = true, features = [
+g2g-player = { git = "https://github.com/Glass2GlassHQ/glass2glass.git", features = [
     "coreaudio",
 ] }
 dispatch2 = "0.3"
@@ -70,7 +65,7 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-g2g-player = { git = "https://github.com/Glass2GlassHQ/glass2glass.git", optional = true, features = [
+g2g-player = { git = "https://github.com/Glass2GlassHQ/glass2glass.git", features = [
     "wasapi",
 ] }
 windows = { version = "0.61", features = [

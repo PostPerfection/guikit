@@ -1,8 +1,163 @@
-use std::ffi::{c_void, CStr};
+use std::ffi::{c_char, c_void, CStr, CString};
 
 use super::grok_fixture::{self, wait_until, BAND_ROWS, PICTURE_SIDE};
-use super::render_thread_tests::{current_gl_context, gl_symbol, resolve_gl_symbol};
 use super::{Backend, Player};
+
+// ─── EGL, enough of it for a context with no surface ────────────────────────
+
+const EGL_LIBRARY: &CStr = c"libEGL.so.1";
+const EGL_OPENGL_API: u32 = 0x30A2;
+const EGL_NONE: i32 = 0x3038;
+const EGL_RED_SIZE: i32 = 0x3024;
+const EGL_GREEN_SIZE: i32 = 0x3023;
+const EGL_BLUE_SIZE: i32 = 0x3022;
+const EGL_ALPHA_SIZE: i32 = 0x3021;
+const EGL_SURFACE_TYPE: i32 = 0x3033;
+const EGL_PBUFFER_BIT: i32 = 0x0001;
+const EGL_RENDERABLE_TYPE: i32 = 0x3040;
+const EGL_OPENGL_BIT: i32 = 0x0008;
+
+const GL_TEXTURE_2D: u32 = 0x0DE1;
+const GL_RGBA: u32 = 0x1908;
+const GL_UNSIGNED_BYTE: u32 = 0x1401;
+const GL_FRAMEBUFFER: u32 = 0x8D40;
+const GL_COLOR_ATTACHMENT0: u32 = 0x8CE0;
+const GL_FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
+
+type EglGetDisplay = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+type EglInitialize = unsafe extern "C" fn(*mut c_void, *mut i32, *mut i32) -> u32;
+type EglBindApi = unsafe extern "C" fn(u32) -> u32;
+type EglChooseConfig =
+    unsafe extern "C" fn(*mut c_void, *const i32, *mut *mut c_void, i32, *mut i32) -> u32;
+type EglCreateContext =
+    unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *const i32) -> *mut c_void;
+type EglMakeCurrent =
+    unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *mut c_void) -> u32;
+type EglGetProcAddress = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+
+type GlGenIds = unsafe extern "C" fn(i32, *mut u32);
+type GlBind = unsafe extern "C" fn(u32, u32);
+type GlTexImage2D = unsafe extern "C" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void);
+type GlFramebufferTexture2D = unsafe extern "C" fn(u32, u32, u32, u32, i32);
+type GlCheckFramebufferStatus = unsafe extern "C" fn(u32) -> u32;
+
+fn egl_symbol(name: &str) -> *mut c_void {
+    let library = unsafe { libc::dlopen(EGL_LIBRARY.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) };
+    assert!(!library.is_null(), "libEGL is not loadable");
+    let symbol = CString::new(name).unwrap();
+    let address = unsafe { libc::dlsym(library, symbol.as_ptr()) };
+    assert!(!address.is_null(), "libEGL has no {name}");
+    address
+}
+
+unsafe extern "C" fn resolve_gl_symbol(_ctx: *mut c_void, name: *const c_char) -> *mut c_void {
+    let get_proc_address: EglGetProcAddress =
+        unsafe { std::mem::transmute(egl_symbol("eglGetProcAddress")) };
+    unsafe { get_proc_address(name) }
+}
+
+fn gl_symbol(name: &str) -> *mut c_void {
+    let name = CString::new(name).unwrap();
+    unsafe { resolve_gl_symbol(std::ptr::null_mut(), name.as_ptr()) }
+}
+
+/// An OpenGL context current on this thread, drawing into a texture of the size
+/// and internal format asked for. Hands back the framebuffer the player is given.
+fn current_gl_context(width: i32, height: i32, internal_format: i32) -> i32 {
+    unsafe {
+        let get_display: EglGetDisplay = std::mem::transmute(egl_symbol("eglGetDisplay"));
+        let initialize: EglInitialize = std::mem::transmute(egl_symbol("eglInitialize"));
+        let bind_api: EglBindApi = std::mem::transmute(egl_symbol("eglBindAPI"));
+        let choose_config: EglChooseConfig = std::mem::transmute(egl_symbol("eglChooseConfig"));
+        let create_context: EglCreateContext = std::mem::transmute(egl_symbol("eglCreateContext"));
+        let make_current: EglMakeCurrent = std::mem::transmute(egl_symbol("eglMakeCurrent"));
+
+        let display = get_display(std::ptr::null_mut());
+        assert!(!display.is_null(), "no EGL display");
+        let (mut major, mut minor) = (0, 0);
+        assert!(
+            initialize(display, &mut major, &mut minor) != 0,
+            "eglInitialize failed"
+        );
+        assert!(bind_api(EGL_OPENGL_API) != 0, "eglBindAPI failed");
+
+        let config_attributes = [
+            EGL_SURFACE_TYPE,
+            EGL_PBUFFER_BIT,
+            EGL_RENDERABLE_TYPE,
+            EGL_OPENGL_BIT,
+            EGL_RED_SIZE,
+            8,
+            EGL_GREEN_SIZE,
+            8,
+            EGL_BLUE_SIZE,
+            8,
+            EGL_ALPHA_SIZE,
+            8,
+            EGL_NONE,
+        ];
+        let mut config: *mut c_void = std::ptr::null_mut();
+        let mut count = 0;
+        assert!(
+            choose_config(
+                display,
+                config_attributes.as_ptr(),
+                &mut config,
+                1,
+                &mut count
+            ) != 0
+                && count == 1,
+            "no EGL config"
+        );
+        let context = create_context(display, config, std::ptr::null_mut(), [EGL_NONE].as_ptr());
+        assert!(!context.is_null(), "eglCreateContext failed");
+        assert!(
+            make_current(display, std::ptr::null_mut(), std::ptr::null_mut(), context) != 0,
+            "eglMakeCurrent with no surface failed"
+        );
+
+        let gen_textures: GlGenIds = std::mem::transmute(gl_symbol("glGenTextures"));
+        let bind_texture: GlBind = std::mem::transmute(gl_symbol("glBindTexture"));
+        let tex_image: GlTexImage2D = std::mem::transmute(gl_symbol("glTexImage2D"));
+        let gen_framebuffers: GlGenIds = std::mem::transmute(gl_symbol("glGenFramebuffers"));
+        let bind_framebuffer: GlBind = std::mem::transmute(gl_symbol("glBindFramebuffer"));
+        let framebuffer_texture: GlFramebufferTexture2D =
+            std::mem::transmute(gl_symbol("glFramebufferTexture2D"));
+        let check_status: GlCheckFramebufferStatus =
+            std::mem::transmute(gl_symbol("glCheckFramebufferStatus"));
+
+        let mut texture = 0;
+        gen_textures(1, &mut texture);
+        bind_texture(GL_TEXTURE_2D, texture);
+        tex_image(
+            GL_TEXTURE_2D,
+            0,
+            internal_format,
+            width,
+            height,
+            0,
+            GL_RGBA,
+            GL_UNSIGNED_BYTE,
+            std::ptr::null(),
+        );
+        let mut framebuffer = 0;
+        gen_framebuffers(1, &mut framebuffer);
+        bind_framebuffer(GL_FRAMEBUFFER, framebuffer);
+        framebuffer_texture(
+            GL_FRAMEBUFFER,
+            GL_COLOR_ATTACHMENT0,
+            GL_TEXTURE_2D,
+            texture,
+            0,
+        );
+        assert_eq!(
+            check_status(GL_FRAMEBUFFER),
+            GL_FRAMEBUFFER_COMPLETE,
+            "framebuffer incomplete"
+        );
+        framebuffer as i32
+    }
+}
 
 // 16:9, so a square picture leaves a bar either side of it
 const TARGET_WIDTH: i32 = 128;
@@ -10,9 +165,7 @@ const TARGET_HEIGHT: i32 = 72;
 const BYTES_PER_PIXEL: usize = 4;
 const PICTURE_FRAMES: usize = 4;
 
-const GL_RGBA: u32 = 0x1908;
 const GL_RGBA16: i32 = 0x805B;
-const GL_UNSIGNED_BYTE: u32 = 0x1401;
 const GL_UNSIGNED_SHORT: u32 = 0x1403;
 const EIGHT_TO_SIXTEEN_BIT_SCALE: u16 = 257;
 const GL_NO_ERROR: u32 = 0;
@@ -131,9 +284,9 @@ fn the_gl_presenter_letterboxes_the_picture_and_keeps_it_the_right_way_up() {
     let renderer = format!("{} ({})", gl_string(GL_RENDERER), gl_string(GL_VERSION));
     eprintln!("[test] GL renderer: {renderer}");
 
-    let player = Player::new().unwrap();
+    let player = Player::default();
     player
-        .init_opengl(resolve_gl_symbol, std::ptr::null_mut(), None, false)
+        .init_opengl(resolve_gl_symbol, std::ptr::null_mut(), false)
         .expect("both players took the GL context");
     player
         .load_source(&picture.to_string_lossy(), None)
@@ -145,7 +298,7 @@ fn the_gl_presenter_letterboxes_the_picture_and_keeps_it_the_right_way_up() {
         player.grok().frame_size().is_some()
     });
 
-    // a top-left origin surface, which is what GTK's GL area gives, and what mpv's flip_y means
+    // a top-left origin surface, which is what GTK's GL area gives
     let top_left_origin = draw(&player, framebuffer, true);
     if top_left_origin.iter().all(|value| *value == 0) {
         eprintln!(
@@ -210,9 +363,9 @@ fn a_deep_colour_surface_gets_the_picture_at_sixteen_bits() {
     let framebuffer = current_gl_context(TARGET_WIDTH, TARGET_HEIGHT, GL_RGBA16);
     let renderer = format!("{} ({})", gl_string(GL_RENDERER), gl_string(GL_VERSION));
 
-    let player = Player::new().unwrap();
+    let player = Player::default();
     player
-        .init_opengl(resolve_gl_symbol, std::ptr::null_mut(), None, true)
+        .init_opengl(resolve_gl_symbol, std::ptr::null_mut(), true)
         .expect("both players took the GL context");
     player
         .load_source(&picture.to_string_lossy(), None)

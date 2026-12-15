@@ -19,7 +19,7 @@ fn the_backend_follows_what_the_source_is() {
     let clip = directory.path().join("clip.mp4");
     write_clip(&clip, CLIP_SECONDS);
 
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
 
     player.load_source(&clip.to_string_lossy(), None).unwrap();
     assert_eq!(player.active(), Backend::G2g, "an mp4 is g2g's");
@@ -63,7 +63,7 @@ fn a_version_file_plays_on_grok_with_its_original_version() {
     let (cpl, original_version) =
         write_version_file_and_original_version(directory.path(), FRAMES_PER_REEL);
 
-    let player = Player::new().unwrap();
+    let player = Player::default();
     player.init_software().unwrap();
     player
         .load_source_with_packages(

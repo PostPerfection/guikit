@@ -474,7 +474,6 @@ impl RunnerPlayer for PreviewRunnerPlayer<'_> {
         play_state: PlayState,
     ) -> Result<(), String> {
         let player = self.0.player()?;
-        self.0.forget_loaded_file(player.mpv())?;
         super::send_decode_scale_to_grok(player, self.0);
         player.load_source_with_options(&source.display().to_string(), options, play_state)
     }
@@ -487,9 +486,8 @@ impl RunnerPlayer for PreviewRunnerPlayer<'_> {
     }
 
     fn stop(&self) -> Result<(), String> {
-        let player = self.0.player()?;
-        self.0.forget_loaded_file(player.mpv())?;
-        player.stop()
+        self.0.player()?.stop();
+        Ok(())
     }
 
     fn status(&self) -> Result<PlayerStatus, String> {

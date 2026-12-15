@@ -15,7 +15,7 @@ use super::image_sequence::tests::write_dpx_shot;
 use super::timeline_preview::{TimelineRenderProgress, TIMELINE_LOAD_CANCELLED};
 use super::{
     load_timeline, poll_metadata, stop_preview, Backend, PlayState, Player, PreviewOverlays,
-    PreviewPlayer, TIMELINE_BLACK_FILE, TIMELINE_MPV_STRETCHES_DIRECTORY, TIMELINE_SOUND_FILE,
+    PreviewPlayer, TIMELINE_BLACK_FILE, TIMELINE_G2G_STRETCHES_DIRECTORY, TIMELINE_SOUND_FILE,
     TIMELINE_SUBTITLE_FILE,
 };
 
@@ -125,7 +125,7 @@ fn a_timeline_lasts_as_long_as_its_clips_and_reports_the_clip_it_plays() {
         directory.path(),
         SoundTrack::Override(tone(directory.path())),
     );
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     let state = overlay_state(PreviewOverlays::default());
 
     load_timeline(
@@ -147,7 +147,7 @@ fn a_timeline_lasts_as_long_as_its_clips_and_reports_the_clip_it_plays() {
     assert_eq!(state.timeline_duration(), Some(TIMELINE_SECONDS));
 
     play_past(&player, INTO_THE_SECOND_CLIP_SECONDS);
-    let track_kinds = player.chosen_g2g().unwrap().track_kinds();
+    let track_kinds = player.g2g().track_kinds();
     assert_eq!(track_kinds.len(), 2, "{track_kinds:?}");
     assert!(
         track_kinds.contains(&StreamType::Video) && track_kinds.contains(&StreamType::Audio),
@@ -184,7 +184,7 @@ fn clearing_a_timeline_removes_the_sound_and_subtitles_rendered_for_it() {
     let work_dir = directory.path().join("work");
     let sound_file = work_dir.join(TIMELINE_SOUND_FILE);
     let subtitle_file = work_dir.join(TIMELINE_SUBTITLE_FILE);
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     let state = overlay_state(PreviewOverlays::default());
 
     load_timeline(
@@ -220,7 +220,7 @@ fn a_timeline_plays_black_through_a_gap_and_reports_no_clip_there() {
     let timeline = gapped_clips(directory.path());
     let work_dir = directory.path().join("work");
     let black_file = work_dir.join(TIMELINE_BLACK_FILE);
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     let state = overlay_state(PreviewOverlays::default());
 
     load_timeline(
@@ -275,7 +275,7 @@ fn a_clip_source_and_a_timeline_loaded_paused_stay_on_their_first_frame() {
     let directory = tempfile::tempdir().unwrap();
     let timeline = two_clips(directory.path(), SoundTrack::PerClip);
     let first = timeline.clips[0].picture.clone();
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     let state = overlay_state(PreviewOverlays::default());
 
     player
@@ -354,7 +354,7 @@ fn a_held_still_on_layer_0_renders_and_plays_before_the_clip_after_it() {
     let directory = tempfile::tempdir().unwrap();
     let timeline = held_still_then_clip(directory.path());
     let work_dir = directory.path().join("work");
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     let state = overlay_state(PreviewOverlays::default());
     let mut progress = Vec::new();
 
@@ -385,7 +385,7 @@ fn a_held_still_on_layer_0_renders_and_plays_before_the_clip_after_it() {
         Some(HELD_FRAMES)
     );
     let stretches: Vec<PathBuf> =
-        std::fs::read_dir(work_dir.join(TIMELINE_MPV_STRETCHES_DIRECTORY))
+        std::fs::read_dir(work_dir.join(TIMELINE_G2G_STRETCHES_DIRECTORY))
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .collect();
@@ -426,7 +426,7 @@ fn the_loader_refuses_build_options_that_do_not_match_the_timeline() {
             ..clip(card, 0, (0, HELD_FRAMES))
         },
     ]);
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     let state = overlay_state(PreviewOverlays::default());
     let work_dir = directory.path().join("work");
 
@@ -511,13 +511,13 @@ fn assert_cancelled_during_its_render(
 }
 
 fn nothing_is_loaded(player: &Player, state: &PreviewPlayer) -> bool {
-    state.timeline_duration().is_none() && !player.chosen_g2g().unwrap().is_loaded()
+    state.timeline_duration().is_none() && !player.g2g().is_loaded()
 }
 
 #[test]
 fn stopping_the_preview_cancels_a_timeline_render() {
     let directory = tempfile::tempdir().unwrap();
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     let state = overlay_state(PreviewOverlays::default());
     assert_cancelled_during_its_render(&player, &state, directory.path(), || {
         // the test state has no surface, and the stop cancels before it asks for one
@@ -532,7 +532,7 @@ fn stopping_the_preview_cancels_a_timeline_render() {
 #[test]
 fn the_cancel_command_cancels_a_timeline_render() {
     let directory = tempfile::tempdir().unwrap();
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     let state = overlay_state(PreviewOverlays::default());
     assert_cancelled_during_its_render(&player, &state, directory.path(), || {
         state.cancel_timeline_render()
@@ -547,7 +547,7 @@ fn a_newer_load_cancels_a_timeline_render_and_plays_once_it_has_stopped() {
     write_clip(&picture, 1);
     let newer = timeline_of(vec![clip(picture, 0, SECOND_CLIP_FRAMES)]);
     let work_dir = directory.path().join("work");
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     let state = overlay_state(PreviewOverlays::default());
     std::thread::scope(|scope| {
         let mut newer_load = None;
@@ -599,7 +599,7 @@ fn a_timeline_of_ffv1_clips_lasts_as_long_as_its_clips() {
     for clip in &timeline.clips {
         rewrite_as_ffv1(&clip.picture);
     }
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     let state = overlay_state(PreviewOverlays::default());
 
     load_timeline(
@@ -636,7 +636,7 @@ fn a_dpx_timeline_plays_its_frames_and_sound_directly() {
         ])
     };
     let work_dir = directory.path().join("work");
-    let player = Player::new_on_g2g().unwrap();
+    let player = Player::new_silent_software().unwrap();
     let state = overlay_state(PreviewOverlays::default());
 
     load_timeline(
@@ -651,7 +651,7 @@ fn a_dpx_timeline_plays_its_frames_and_sound_directly() {
     .unwrap();
     assert_eq!(player.active(), Backend::G2g);
     assert!(
-        !work_dir.join(TIMELINE_MPV_STRETCHES_DIRECTORY).exists(),
+        !work_dir.join(TIMELINE_G2G_STRETCHES_DIRECTORY).exists(),
         "the frames were rendered to a stretch instead of played directly"
     );
     let duration = duration_once_read(&player);
@@ -662,7 +662,7 @@ fn a_dpx_timeline_plays_its_frames_and_sound_directly() {
     );
 
     play_past(&player, frames_seconds / 2.0 + FRAME_SECONDS);
-    let track_kinds = player.chosen_g2g().unwrap().track_kinds();
+    let track_kinds = player.g2g().track_kinds();
     assert!(
         track_kinds.contains(&StreamType::Video) && track_kinds.contains(&StreamType::Audio),
         "{track_kinds:?}"

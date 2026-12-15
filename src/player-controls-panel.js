@@ -281,7 +281,7 @@ export async function initPlayerControlsPanel({ preferences, save }) {
 
   await applyChanges();
   fields.all.addEventListener('change', applyAndSave);
-  // outside the fieldset the mpv reason disables, the meter reads mpv files too
+  // outside the fieldset the g2g file reason disables, the meter reads g2g files too
   fields.levelMeter.addEventListener('change', applyAndSave);
   watchPreviewAudioLevels(createLevelMeter(fields.levelMeterBars));
   fields.brightness.addEventListener('input', () => {

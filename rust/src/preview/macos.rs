@@ -4,10 +4,10 @@
 //! The GL view sits in a clipping view, a sibling of tauri's WKWebView inside the
 //! window's content view, added last so it sits above it, and positioned from the page: the
 //! frontend reports where its placeholder element is and the view is moved to
-//! match. Drawing happens in `drawRect:` rather than straight off mpv's update
-//! callback, so a resize or an expose repaints the last frame even while
-//! playback is paused. AppKit and mpv's renderer both want the main thread, so
-//! everything that touches either goes through tauri's main-thread dispatcher.
+//! match. Drawing happens in `drawRect:` rather than straight off the players'
+//! update callback, so a resize or an expose repaints the last frame even while
+//! playback is paused. AppKit wants the main thread, so everything that touches
+//! the views goes through tauri's main-thread dispatcher.
 #![allow(deprecated)]
 
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -33,8 +33,8 @@ use tauri::Manager;
 const GL_RENDERER: u32 = 0x1F01;
 const GL_VERSION: u32 = 0x1F02;
 
-/// An `NSOpenGLView` draws into the default framebuffer, so mpv's target is the
-/// one GL always has.
+/// An `NSOpenGLView` draws into the default framebuffer, so the render target is
+/// the one GL always has.
 const DEFAULT_FRAMEBUFFER: i32 = 0;
 
 /// The preview sits in a layer-backed window (WKWebView forces that on the
@@ -47,7 +47,7 @@ const COLOR_BITS: NSOpenGLPixelFormatAttribute = 24;
 const ALPHA_BITS: NSOpenGLPixelFormatAttribute = 8;
 const ATTRIBUTES_END: NSOpenGLPixelFormatAttribute = 0;
 
-// half float RGBA, what mpv asks for to get a 10 bit or deeper surface
+// half float RGBA, which gives a 10 bit or deeper surface
 const DEEP_COLOUR_BITS: NSOpenGLPixelFormatAttribute = 64;
 
 const DEEP_PIXEL_FORMAT_ATTRIBUTES: [NSOpenGLPixelFormatAttribute; 8] = [
@@ -79,8 +79,7 @@ const FIRST_VIRTUAL_SCREEN: i32 = 0;
 const SWAP_ON_EVERY_VSYNC: i32 = 1;
 
 /// Where the view sits with no preview on screen. It stays in the window rather
-/// than being torn down: mpv's render context lives on this GL context, and
-/// advanced control needs the render loop still answering.
+/// than being torn down: the players' render contexts live on this GL context.
 const HIDDEN_SURFACE: NSRect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
 
 const OPENGL_FRAMEWORK: &CStr = c"/System/Library/Frameworks/OpenGL.framework/OpenGL";
@@ -96,7 +95,7 @@ struct SurfaceRect {
 }
 
 struct PreviewViewIvars {
-    /// Weak so the view, which is never released, cannot keep mpv alive forever.
+    /// Weak so the view, which is never released, cannot keep the players alive forever.
     player: Weak<Player>,
     deep_colour: bool,
 }
@@ -132,7 +131,6 @@ define_class!(
                 eprintln!("[preview] render failed: {error}");
             }
             context.flushBuffer();
-            player.report_swap();
         }
 
         // SAFETY: The signature matches NSView's hitTest:.
@@ -257,7 +255,7 @@ pub fn attach(window: &tauri::Window) -> Result<EmbeddedPreview, String> {
     let deep_colour = colour_size > EIGHT_BIT_COLOUR_SIZE;
     eprintln!("[preview] framebuffer colour size: {colour_size} bits");
 
-    let player = Arc::new(Player::new()?);
+    let player = Arc::new(Player::default());
     let gl_view = PreviewView::new(mtm, &pixel_format, &player, deep_colour)
         .ok_or("the OpenGL view could not be created")?;
     gl_view.setWantsBestResolutionOpenGLSurface(true);
@@ -293,9 +291,7 @@ pub fn attach(window: &tauri::Window) -> Result<EmbeddedPreview, String> {
         ]
     };
 
-    // mpv has no display handle to take on macOS, hardware decode is negotiated
-    // by its own hwdec option instead.
-    player.init_opengl(resolve_gl_symbol, ptr::null_mut(), None, deep_colour)?;
+    player.init_opengl(resolve_gl_symbol, ptr::null_mut(), deep_colour)?;
     eprintln!(
         "[preview] GL renderer: {} ({})",
         gl_string(GL_RENDERER),
@@ -320,12 +316,8 @@ pub fn attach(window: &tauri::Window) -> Result<EmbeddedPreview, String> {
                 return;
             };
             let surface = Arc::clone(&surface);
-            // mpv fires this from its own thread *or* from the caller of
-            // set_update_callback. tauri's run_on_main_thread runs the body
-            // inline when we are already on the main thread, which re-enters
-            // mpv_render_context_update from inside the callback and deadlocks
-            // advanced control (window stays 0×0, event loop never starts).
-            // Post to the next main-queue turn, matching linux.rs try_send.
+            // tauri's run_on_main_thread runs the body inline on the main thread,
+            // inside the player's callback, so the redraw goes to the next main-queue turn
             DispatchQueue::main().exec_async(move || request_redraw(&surface, &player));
         }
     });

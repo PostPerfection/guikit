@@ -23,7 +23,7 @@ fn the_loaded_picture_follows_what_the_player_has_loaded() {
     let clip = directory.path().join("clip.mp4");
     write_clip(&clip, CLIP_SECONDS);
 
-    let player = Player::new().unwrap();
+    let player = Player::default();
     player.init_software().unwrap();
     assert_eq!(loaded_picture(&player).unwrap(), LoadedPicture::Nothing);
 
@@ -44,9 +44,9 @@ fn the_loaded_picture_follows_what_the_player_has_loaded() {
     wait_for(&player, LoadedPicture::Imf);
 
     player.load_source(&clip.to_string_lossy(), None).unwrap();
-    wait_for(&player, LoadedPicture::MpvFile);
+    wait_for(&player, LoadedPicture::G2gFile);
 
-    player.stop().unwrap();
+    player.stop();
     wait_for(&player, LoadedPicture::Nothing);
 }
 
@@ -57,8 +57,8 @@ fn the_page_reads_the_kind_and_the_eyes() {
         serde_json::json!({"kind": "dcp", "stereoscopic": true})
     );
     assert_eq!(
-        serde_json::to_value(LoadedPicture::MpvFile).unwrap(),
-        serde_json::json!({"kind": "mpvFile"})
+        serde_json::to_value(LoadedPicture::G2gFile).unwrap(),
+        serde_json::json!({"kind": "g2gFile"})
     );
     assert_eq!(
         serde_json::to_value(LoadedPicture::Imf).unwrap(),

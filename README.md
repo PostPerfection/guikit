@@ -41,9 +41,8 @@ app.manage(guikit::preview::create_player(app, "main"));
 ```
 
 Playback is the only path, so an app needs grok plus the FFmpeg 9.1 LGPL
-libraries and libmpv from a PostPerfection/ffmpeg-mpv-builds release at build
-time, with `PKG_CONFIG_PATH` (Linux, macOS) or `FFMPEG_DIR` and `MPV_LIB_DIR`
-(Windows) pointing at them. When `attach` fails the app still starts, with
+libraries from a PostPerfection/ffmpeg-mpv-builds release at build time, with
+`PKG_CONFIG_PATH` (Linux, macOS) or `FFMPEG_DIR` (Windows) pointing at them. When `attach` fails the app still starts, with
 `preview_is_embedded` reporting false so the page hides the preview.
 
 An app that plays in a window of its own creates that window at setup with
@@ -64,13 +63,11 @@ build compiles postkit once.
 ## Preview backends
 
 postkit's `GrokPlayer` takes supported JPEG 2000 sources such as picture
-track MXFs, CPLs, packages and directories of codestreams. Other sources go
-to `g2g-player` by default. Set `GUIKIT_PLAYER=mpv` before launching the app
-to use libmpv for those sources, or disable guikit's default Cargo features
-when building with libmpv and Grok.
+track MXFs, CPLs, packages and directories of codestreams. Other sources,
+image sequences included, go to `g2g-player`.
 
 `preview_load` and `preview_load_dcp` log the choice as
-`[preview] backend: grok|g2g|mpv for <path>`. Every other command follows the
+`[preview] backend: grok|g2g for <path>`. Every other command follows the
 backend the load picked.
 
 An encrypted package plays on grok when its load is given the content keys.
@@ -79,7 +76,7 @@ An encrypted package plays on grok when its load is given the content keys.
 key or to a dcpwizard KEYS.json, or null for none, and both resolve to whether
 the load worked. `previewNeedsContentKeys(path)` is true for an encrypted DCP
 directory, CPL or picture MXF, so an app can ask for the keys before it loads.
-Keys given with a source played by g2g or libmpv fail the load. An app registers
+Keys given with a source played by g2g fail the load. An app registers
 `preview_needs_content_keys` beside the other commands.
 
 A version file CPL takes some of its assets from its original version.
@@ -91,8 +88,8 @@ playing, on either backend.
 
 grok decodes with the JPEG 2000 codec rather than through libavcodec, draws the
 QC overlays and the subtitles into the frame it composes, and starts playing on
-load the way mpv's `loadfile` does. All three players render into the same GL
-framebuffer, and the surface renders whichever one is loaded.
+load. Both players render into the same GL framebuffer, and the surface renders
+whichever one is loaded.
 
 ## Timeline preview
 
@@ -112,12 +109,12 @@ black. JPEG 2000 clips play on grok one after another in start order, each with
 its range and the timeline's sound and subtitles from its place, and a rendered
 stretch plays as a directory of codestreams between them. A gap plays black on
 grok from a directory of codestreams: one black still encoded once per load and
-hard linked once per frame of the longest gap. Any other clips play on mpv as one
+hard linked once per frame of the longest gap. Any other clips play on g2g as one
 `edl://` source with the sound, the subtitle, postkit's ffv1 black for the gaps
 and an MJPEG file for each rendered stretch. A mix of the two players is
 refused. The sound, subtitles and black go in `preview-timeline` in the app's
 cache folder and are removed with the timeline. The rendered stretches go in
-its `timeline-stretches-mpv` and `timeline-stretches-grok` subfolders, kept
+its `timeline-stretches-g2g` and `timeline-stretches-grok` subfolders, kept
 across loads, and a load deletes the ones its timeline does not use.
 
 While a stretch renders, the backend emits `timeline-render-progress` with
@@ -161,8 +158,8 @@ the file and why when the player cannot use it) and `preview_sound_devices`.
 both plays, switched while it plays and kept for the session but never saved.
 The panel's Source select takes its value from the metadata's `sound_source` and
 is enabled only while `atmos_available` is true.
-The grok player keeps them through loads and stops. A file mpv plays is left alone, which each command
-reports as `mpvFileUnchanged`. Their argument types are serde structs an app can
+The grok player keeps them through loads and stops. A file g2g plays is left alone, which each command
+reports as `g2gFileUnchanged`. Their argument types are serde structs an app can
 keep in its own settings file. dcpscreen and both wizards register them.
 
 ## Screening playlists
@@ -210,8 +207,7 @@ commands. `loadKeepingTransport(load)` calls `load({ paused })` with whether the
 preview is paused now, and the load passes it on, so the new picture opens
 paused or playing the way the replaced one was. `previewSeekOnceLoaded(seconds)`
 sends the absolute seek again every 100 ms, up to 100 times, while the player
-refuses it, which mpv does from a load until the new file is open. A seek
-right after a load goes through it.
+refuses it. A seek right after a load goes through it.
 
 ## Preview QC controls
 
@@ -235,88 +231,56 @@ crop overlay the pixels the job takes off each edge of the source picture, and
 `setPreviewCrop(null)` takes it away. `setPreviewSubtitleFile(path)` and
 `setPreviewCaptionFile(path)` load a file into the primary and secondary
 subtitle slots, the secondary one rendering at the top of the frame, and null
-drops the track. Both backends have those two slots. mpv takes what libass
-reads natively, SRT, ASS or SSA and WebVTT, and grok takes SRT, ASS or SSA, so
-the wizards convert their subtitle XML to SRT first. The clip has to be loaded
-before the track goes on it, and loading another clip drops both tracks.
+drops the track. Both backends have those two slots. g2g reads SRT, ASS or SSA,
+WebVTT and TTML, and grok reads SRT, ASS or SSA, so the wizards convert their
+subtitle XML to SRT first. The clip has to be loaded before the track goes on
+it, and loading another clip drops both tracks.
 
-On mpv the overlays are one ASS overlay on the OSD. `overlay_drawing` builds it
-from a `PreviewOverlays` struct as one dialogue event per overlay, each a filled
-path in the source picture's own pixels, and `preview_set_overlays` installs it
-through postkit's `set_osd_overlay`. On grok the same struct becomes filled
-rectangles through `overlay_rectangles`, in those same source pixels, and
-`set_overlay` hands them to the compositor, which draws them into the frame.
-Nothing goes through a video filter any
-more: libass composites the drawings, so no frame passes through the CPU for
-them and switching one on is not a filter reconfiguration, which is what used to
-clear mpv's `eof-reached` under the playlist and cost frame rate while playing.
+Both backends take the overlays as filled rectangles in the source picture's own
+pixels. `overlay_rectangles` builds them from a `PreviewOverlays` struct, and
+`preview_set_overlays` hands them to the player on screen, which draws them into
+the frame it shows, so they land on the picture rather than on the bars around
+it. No overlay goes through a video filter.
 
-mpv stretches an overlay's PlayRes canvas over the whole rendered surface, black
-bars included. So the canvas is the surface's shape written in source pixels and
-the drawing is shifted onto where the picture sits, both worked out from
-`osd-dimensions`, which is what puts a 95% safe area on 95% of the picture
-rather than 95% of the panel. The preview surface is a full-width box of a fixed
-height, so that shift is the normal case, not an edge one.
-
-The picture size everything is measured against is
-`current-tracks/video/demux-w` and `demux-h`, what the container declares,
-rather than the decoded frame: libavcodec's `lowres` shrinks only the decoders
-that implement it, so at Half a JPEG 2000 frame comes back half size and an h264
-frame comes back whole. A source that reports no demuxer size falls back to
-`video-params/w` and `h` multiplied by the decode scale, which is that same
-assumption. The player keeps the last size it read, because a reload leaves a
-moment where mpv reports none and the page sends the overlays again inside it.
-The crop is the one overlay the page gives in pixels, off each edge of the source
-picture, and it is drawn in those same pixels.
+g2g measures the overlays against the size the container declares, so the crop,
+the one overlay the page gives in pixels off each edge of the source picture,
+lands on the same pixels at every decode scale, and scales the rectangles onto
+the frame it shows.
 
 `setPreviewPictureFilters(filters)` runs a list of ffmpeg filter strings on the
-picture mpv plays, as one lavfi graph under the `@picturefilters` label, so a
-wizard can show the frame its build writes: the crop, rotation, scale and the
-container with its bands. `null` takes the graph off, and loading or stopping
-takes it off too, so the wizard sends it again for each source. While it is set
-the overlays are measured against `video-out-params/w` and `h`, the filtered
-frame, and the crop overlay is not drawn, since the frame has the crop taken
-off already. The graph takes software frames only, so while it is set a
-hardware decoder runs in its copy mode (`hwdec` `auto-copy-safe`), and the
-`hwdec` value from before comes back when the graph comes off. A player on
-`hwdec` `no` stays as it is. The grok player has no filter chain and refuses a
-list. `previewTakesPictureFilters(path)` is false for a source grok would
+picture g2g plays, so a wizard can show the frame its build writes: the crop,
+rotation, scale and the container with its bands. `null` takes the filters off,
+and loading or stopping takes them off too, so the wizard sends them again for each source.
+While they are set the overlays are measured against the filtered frame, and the
+crop overlay is not drawn, since the frame has the crop taken off already. The
+grok player has no filter chain and refuses a list. `previewTakesPictureFilters(path)` is false for a source grok would
 play. An app registers `preview_set_picture_filters` and
 `preview_takes_picture_filters` beside the other commands.
 
-`preview_get_metadata` installs the overlay again whenever the picture or the
-surface has moved under it, since nothing tells the page when either happens: a
-load, a resized window and a decode scale change all move it. The drawing
-already on the player is remembered, so a poll that finds nothing moved sends
-nothing.
+`preview_get_metadata` installs the overlays again whenever the picture has
+changed under them, since nothing tells the page when it happens: a load and a
+decode scale change both change it. The rectangles already on the player are
+remembered, so a poll that finds nothing changed sends nothing.
 
-`preview_set_decode_scale` takes `full`, `half` or `quarter`. On mpv that is
-libavcodec's `lowres` at 0, 1 or 2 through `vd-lavc-o`. The decoder reads lowres
-when it opens, so the command reloads the current file at the position and pause
-state it had. Other codecs honour lowres only where their decoder implements it,
-which h264, HEVC and ProRes do not, and the control is offered for them all the
-same. On grok it is the number of DWT levels discarded, which needs no reload.
-Either way JPEG 2000 reaches half and quarter by discarding levels, so a reduced
-scale costs a fraction of a full decode.
-
-That reload takes the external subtitle tracks with it, and a `sub-add` sent
-straight after a `loadfile` is refused because the file is not loaded yet. So
-the reload carries the subtitle files as per-file options instead, `sub-files`
-with `sid` and `secondary-sid`, which puts the same files back under the same
-ids they had.
+`preview_set_decode_scale` takes `full`, `half` or `quarter`. On g2g that is
+libavcodec's `lowres` at 0, 1 or 2. The decoder reads lowres when it opens, so
+the command loads the current file again at its position and pause state, with
+its subtitle files. Other codecs honour lowres only where their decoder
+implements it, which h264, HEVC and ProRes do not, and the control is offered
+for them all the same. A timeline's `edl://` source keeps full resolution. On
+grok it is the number of DWT levels discarded, which needs no reload. Either way
+JPEG 2000 reaches half and quarter by discarding levels, so a reduced scale
+costs a fraction of a full decode.
 
 `preview_get_metadata` carries the counters beside position and duration:
-`dropped_frames` (mpv `frame-drop-count`), `delayed_frames`
-(`vo-delayed-frame-count`), `cache_seconds` (`demuxer-cache-duration`),
-``decoder_fps` (`estimated-vf-fps`) and `container_fps` (`container-fps`), and
-`shown_frame_width` and `shown_frame_height` (`video-out-params/w` and `h`), the
-frame mpv shows after any picture filters. Each
+`dropped_frames`, `delayed_frames`, `cache_seconds`, `decoder_fps` and
+`container_fps`, and `shown_frame_width` and `shown_frame_height`, the frame
+shown after any picture filters. Each
 is null until the backend has a value for it, and grok leaves `cache_seconds`
 null always. The scrubber poll reads them, so the HUD costs no second timer.
 
 It also carries `eof`, which is what the playlist advances on. Both backends
-hold it true paused on the last frame: mpv because postkit starts it with
-`keep-open` on, grok because it stops there.
+hold it true paused on the last frame.
 
 ## Playlist
 
@@ -340,7 +304,7 @@ app's. It may leave the package playing or paused, either way round.
 A row shows its position, its title, and buttons to move it up or down or take
 it out. Clicking a row plays the queue from there, and the row playing carries a
 marker. The title is whatever the row was queued under until the package plays,
-and mpv's composition title after that, which the metadata poll reports as
+and the composition title after that, which the metadata poll reports as
 `filename`.
 
 Taking a row out that is not the one playing changes nothing else. Taking out the
@@ -353,12 +317,10 @@ The queue rides on the scrubber's metadata poll rather than a timer of its own:
 `watchPreviewMetadata` hands it every poll, and it loads the next row when the
 poll reports `eof`. That decision is latched: the first poll reporting the end of
 the row playing makes it, and no later poll can unmake it or make it twice, since
-a property change elsewhere can clear mpv's `eof-reached` while the row still
-sits on its last frame. mpv is paused on that frame and the pause outlives the
-load, so the new row is started with one `preview_play_pause` once the poll shows
-it loaded, unless it is playing already, which a loader of the app's own may have
-seen to. A manual pause never advances the queue, because `eof-reached` is only
-true at the end of the file. On the last row, or with nothing queued, the end of
+nothing needs the flag to still be true on a later poll. A loader of the app's
+own may leave the new row paused, so it is started with one `preview_play_pause`
+once the poll shows it loaded and paused. A manual pause never advances the
+queue, because `eof` is only true at the end of the file. On the last row, or with nothing queued, the end of
 a package is what it was before, and a row queued after that end waits to be
 clicked.
 

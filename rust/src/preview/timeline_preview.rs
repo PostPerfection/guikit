@@ -94,7 +94,7 @@ struct PlayedSegment {
     subtitle_time_zero_frame: i64,
 }
 
-// in start order, cut where mpv cuts the timeline, each gap playing the first frames of black
+// in start order, cut where the edl:// timeline is cut, each gap playing the first frames of black
 fn played_segments(
     timeline: &Timeline,
     black: Option<&Path>,
@@ -424,7 +424,7 @@ impl GrokTimelineRun {
 }
 
 pub(super) enum TimelinePlayback {
-    Mpv(TimelineFrames),
+    G2g(TimelineFrames),
     Grok(GrokTimelineRun),
 }
 
@@ -441,21 +441,21 @@ pub(super) struct LoadedTimeline {
     work_paths: Vec<PathBuf>,
 }
 
-// every layer 0 clip on one player: grok takes JPEG 2000, mpv the rest
+// every layer 0 clip on one player: grok takes JPEG 2000, g2g the rest
 pub(super) fn timeline_backend(timeline: &Timeline) -> Result<Backend, String> {
     let base = timeline.base_clips();
     let on_grok = |(_, clip): &&(usize, &Clip)| GrokPlayer::accepts(&clip.picture);
     let first_grok = base.iter().find(on_grok);
-    let first_mpv = base.iter().find(|placed| !on_grok(placed));
-    match (first_grok, first_mpv) {
-        (Some((grok, grok_clip)), Some((mpv, mpv_clip))) => Err(format!(
-            "{} plays on the JPEG 2000 player and {} on mpv: a timeline preview plays every clip \
+    let first_g2g = base.iter().find(|placed| !on_grok(placed));
+    match (first_grok, first_g2g) {
+        (Some((grok, grok_clip)), Some((g2g, g2g_clip))) => Err(format!(
+            "{} plays on the JPEG 2000 player and {} on g2g: a timeline preview plays every clip \
              on one of them",
             clip_name(*grok, grok_clip),
-            clip_name(*mpv, mpv_clip)
+            clip_name(*g2g, g2g_clip)
         )),
         (Some(_), None) => Ok(Backend::Grok),
-        _ => Ok(Backend::Mpv),
+        _ => Ok(Backend::G2g),
     }
 }
 
@@ -637,7 +637,7 @@ impl PreviewPlayer {
             return Ok(None);
         };
         Ok(Some(match &loaded.playback {
-            TimelinePlayback::Mpv(frames) => {
+            TimelinePlayback::G2g(frames) => {
                 let seconds = player.position().ok();
                 TimelinePosition {
                     seconds,
@@ -674,7 +674,7 @@ impl PreviewPlayer {
     pub(super) fn timeline_duration(&self) -> Option<f64> {
         let loaded = self.timeline.lock().unwrap();
         Some(match &loaded.as_ref()?.playback {
-            TimelinePlayback::Mpv(frames) => frames.duration_seconds(),
+            TimelinePlayback::G2g(frames) => frames.duration_seconds(),
             TimelinePlayback::Grok(run) => run.frames.duration_seconds(),
         })
     }
@@ -1300,7 +1300,7 @@ mod tests {
         assert!(
             error.contains(&format!(
                 "clip 2 ({codestreams}) plays on the JPEG 2000 player"
-            )) && error.contains("clip 1 (/media/a.mov) on mpv"),
+            )) && error.contains("clip 1 (/media/a.mov) on g2g"),
             "{error}"
         );
 
@@ -1310,7 +1310,7 @@ mod tests {
     }
 
     #[test]
-    fn a_timeline_of_stills_plays_on_mpv() {
+    fn a_timeline_of_stills_plays_on_g2g() {
         let directory = tempfile::tempdir().unwrap();
         let stills = directory.path().join("stills");
         std::fs::create_dir_all(&stills).unwrap();
@@ -1320,7 +1320,7 @@ mod tests {
             clip("/media/a.mov", 0, 0, 1),
             clip(&stills.display().to_string(), 1, 0, 1),
         ];
-        assert_eq!(timeline_backend(&timeline), Ok(Backend::Mpv));
+        assert_eq!(timeline_backend(&timeline), Ok(Backend::G2g));
     }
 
     fn on_layer(picture: &str, start: u64, in_frame: u64, frames: u64, layer: u32) -> Clip {
