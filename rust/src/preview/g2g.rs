@@ -35,7 +35,7 @@ pub enum G2gSource {
     File {
         // a path or an edl:// uri
         source: String,
-        // postkit::mpv::package_source gives a composition title, shown in place of the filename
+        // postkit::composition_timeline::package_source gives a composition title, shown in place of the filename
         title: Option<String>,
     },
     ImageSequence {

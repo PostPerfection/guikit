@@ -11,13 +11,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 
 use postkit::audio_levels::ChannelLevel;
-use postkit::composited_preview::{render_grok_preview_stretches, render_mpv_preview_stretches};
+use postkit::composited_preview::{render_edl_preview_stretches, render_grok_preview_stretches};
 use postkit::content_keys::ContentKeys;
 use postkit::grok_player::{
     DecodeScale as GrokDecodeScale, GrokPlayer, SubtitleSlot as GrokSubtitleSlot,
 };
 use postkit::pipeline::EncodeRunOptions;
-use postkit::timeline::{join_subtitles, mpv_edl_uri, render_black, render_sound, Timeline};
+use postkit::timeline::{join_subtitles, render_black, render_sound, timeline_edl_uri, Timeline};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 
@@ -415,7 +415,7 @@ fn load_g2g_timeline(
     std::fs::create_dir_all(work_dir)
         .map_err(|e| format!("cannot create {}: {e}", work_dir.display()))?;
     let rendered = render_stretches(render, cancel, |options, on_progress| {
-        render_mpv_preview_stretches(
+        render_edl_preview_stretches(
             timeline,
             options,
             &work_dir.join(TIMELINE_G2G_STRETCHES_DIRECTORY),
@@ -432,7 +432,7 @@ fn load_g2g_timeline(
         Some(subtitle) => Some(subtitle.clone()),
         None => join_subtitles(timeline, &subtitle_file)?,
     };
-    let uri = mpv_edl_uri(timeline, sound.as_deref(), black.as_deref(), &rendered)?;
+    let uri = timeline_edl_uri(timeline, sound.as_deref(), black.as_deref(), &rendered)?;
     state.load_unless_cancelled(cancel, || {
         let source = g2g::G2gSource::File {
             source: uri,

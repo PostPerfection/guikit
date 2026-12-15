@@ -198,7 +198,7 @@ impl Player {
             return self.start_grok(path, options, PlayState::Playing);
         }
         refuse_options_for_g2g(path, &options)?;
-        let source = postkit::mpv::package_source(Path::new(path))?;
+        let source = postkit::composition_timeline::package_source(Path::new(path))?;
         let source = G2gSource::File {
             source: source.uri,
             title: source.title,
