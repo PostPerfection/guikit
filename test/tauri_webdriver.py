@@ -73,6 +73,13 @@ def visible_windows():
     return set(found.stdout.split())
 
 
+def window_name(window_id):
+    found = subprocess.run(
+        ("xdotool", "getwindowname", window_id), capture_output=True, text=True
+    )
+    return found.stdout.strip()
+
+
 # a window already listed as visible can still refuse focus while it maps
 def focused_new_window(windows_before):
     window = next(iter(visible_windows() - windows_before), None)

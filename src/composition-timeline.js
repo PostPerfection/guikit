@@ -74,6 +74,11 @@ export function withUnplacedAssetsFilled(timeline, assets) {
   return candidates.reduce(withImportedAsset, timeline);
 }
 
+// a still has no source length to wait for
+export function clipUnprobed(clip) {
+  return !clip.still && clip.frames === 0;
+}
+
 export function withProbedFrames(timeline, assetId, frames) {
   const probed = structuredClone(timeline);
   probed.clips.forEach((clip, index) => {
@@ -232,7 +237,7 @@ export function withSplitAtFrames(timeline, typedFrames) {
   const split = typedFrames.reduce(splitReelAt, { ...timeline, reelStarts: [] });
   const clip = timeline.clips[0];
   // an unprobed clip has no end to measure against yet
-  if (clip === undefined || (!clip.still && clip.frames === 0)) return split;
+  if (clip === undefined || clipUnprobed(clip)) return split;
   return withReelStartsInsideTimeline(split);
 }
 
