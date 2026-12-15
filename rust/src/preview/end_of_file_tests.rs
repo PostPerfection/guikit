@@ -1,18 +1,16 @@
 //! The end-of-file flag the page's playlist advances on, read off a real player.
 //!
 //! A two-reel package written by postkit's ASSETMAP and CPL writers around
-//! ffmpeg clips is played to its end through libmpv's software renderer, which
-//! needs no display.
+//! ffmpeg clips is played to its end on g2g-player.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use postkit::mpv_render::MpvRenderPlayer;
 use postkit::packaging::{ns, AssetMap, AssetMapAsset, DcpCpl, DcpCplReel};
 
 use super::{
-    apply_overlays, player_metadata, ContentRectangle, PreviewCrop, PreviewOverlays, PreviewPlayer,
-    PreviewSurface, FRAME_BACK_STEP, FRAME_STEP,
+    poll_metadata, Backend, ContentRectangle, Player, PreviewCrop, PreviewOverlays, PreviewPlayer,
+    PreviewSurface,
 };
 
 /// Picture file name, asset uuid and clip length in seconds, per reel.
@@ -23,17 +21,13 @@ const REELS: [(&str, &str, u32); 2] = [
 const FRAMES_PER_SECOND: u32 = 24;
 const CLIP_WIDTH: usize = 320;
 const CLIP_HEIGHT: usize = 180;
-const BYTES_PER_PIXEL: usize = 4;
-/// The metadata poll's flag, either way round.
-const AT_THE_END: &str = r#""eof": true"#;
-const NOT_AT_THE_END: &str = r#""eof": false"#;
 /// How far off the duration the position may sit once playback stops, which
 /// leaves room for a frame either way.
 const POSITION_TOLERANCE_SECONDS: f64 = 0.2;
 /// How far a resumed package has to get for playback to have restarted.
 const RESUMED_POSITION_SECONDS: f64 = 0.1;
+const BEFORE_THE_FIRST_REEL_ENDS_SECONDS: f64 = 0.9;
 /// How far a single frame step may move, a couple of frames at the clip rate.
-const PAUSED: &str = r#""paused": true"#;
 const STEP_TOLERANCE_SECONDS: f64 = 2.0 / FRAMES_PER_SECOND as f64;
 const PLAYBACK_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -109,30 +103,24 @@ fn write_package(dir: &Path) {
     std::fs::write(dir.join("CPL_test.xml"), cpl.to_xml()).unwrap();
 }
 
-fn loaded_player(dir: &Path) -> MpvRenderPlayer {
-    let player = MpvRenderPlayer::new().unwrap();
-    player.init_software().unwrap();
-    player.load_package_dir(&dir.to_string_lossy()).unwrap();
+fn loaded_player(dir: &Path) -> Player {
+    let player = Player::new_on_g2g().unwrap();
+    player
+        .load_package_dir(&dir.to_string_lossy(), None)
+        .unwrap();
+    assert_eq!(player.active(), Backend::G2g);
     player
 }
 
-/// Take the frames mpv offers, which is the only thing that makes playback
-/// advance under the software renderer, until `ready` holds for the metadata the
-/// page polls.
-pub(super) fn pump_until(
-    player: &MpvRenderPlayer,
-    mut ready: impl FnMut(&str) -> bool,
-) -> Result<String, String> {
-    let mut pixels = vec![0u8; CLIP_WIDTH * CLIP_HEIGHT * BYTES_PER_PIXEL];
+fn poll_until(
+    player: &Player,
+    state: &PreviewPlayer,
+    mut ready: impl FnMut(&serde_json::Value) -> bool,
+) -> Result<serde_json::Value, serde_json::Value> {
     let deadline = Instant::now() + PLAYBACK_TIMEOUT;
-    let mut last = String::new();
+    let mut last = serde_json::Value::Null;
     while Instant::now() < deadline {
-        if player.wants_redraw() {
-            player
-                .render_software(CLIP_WIDTH, CLIP_HEIGHT, &mut pixels)
-                .unwrap();
-        }
-        last = player_metadata(player).unwrap();
+        last = serde_json::from_str(&poll_metadata(player, state).unwrap()).unwrap();
         if ready(&last) {
             return Ok(last);
         }
@@ -142,13 +130,13 @@ pub(super) fn pump_until(
 }
 
 /// Play the loaded package to its end and hand back the metadata read there.
-fn play_to_the_end(player: &MpvRenderPlayer) -> String {
+fn play_to_the_end(player: &Player, state: &PreviewPlayer) -> serde_json::Value {
     let mut played_with_the_flag_clear = false;
-    let metadata = pump_until(player, |metadata| {
-        if metadata.contains(NOT_AT_THE_END) && player.get_position().unwrap_or(0.0) > 0.0 {
+    let metadata = poll_until(player, state, |metadata| {
+        if metadata["eof"] == false && player.position().unwrap_or(0.0) > 0.0 {
             played_with_the_flag_clear = true;
         }
-        metadata.contains(AT_THE_END)
+        metadata["eof"] == true
     });
     assert!(
         played_with_the_flag_clear,
@@ -162,16 +150,15 @@ fn a_package_played_to_its_end_reports_eof_in_the_metadata() {
     let dir = tempfile::tempdir().unwrap();
     write_package(dir.path());
     let player = loaded_player(dir.path());
+    let state = overlay_state(PreviewOverlays::default());
 
-    // keep-open is what leaves mpv sitting on the last frame with the flag set,
-    // rather than closing the file and reporting nothing
-    let metadata = play_to_the_end(&player);
-    assert!(
-        metadata.contains(PAUSED),
-        "mpv did not pause at the end: {metadata}"
+    let metadata = play_to_the_end(&player, &state);
+    assert_eq!(
+        metadata["paused"], true,
+        "g2g did not pause at the end: {metadata}"
     );
-    let position = player.get_position().unwrap();
-    let duration = player.get_duration().unwrap();
+    let position = player.position().unwrap();
+    let duration = player.duration().unwrap();
     assert!(
         (position - duration).abs() < POSITION_TOLERANCE_SECONDS,
         "stopped at {position}s of a {duration}s package"
@@ -202,7 +189,7 @@ pub(super) fn every_overlay() -> PreviewOverlays {
 }
 
 /// The state the commands keep, with no surface behind it: the overlays are put
-/// on the player handed to `apply_overlays`, which is the player the test drives.
+/// on the player the metadata poll is given, which is the player the test drives.
 pub(super) fn overlay_state(overlays: PreviewOverlays) -> PreviewPlayer {
     let state = PreviewPlayer::new(PreviewSurface::Unavailable(
         "no surface in a test".to_string(),
@@ -211,11 +198,18 @@ pub(super) fn overlay_state(overlays: PreviewOverlays) -> PreviewPlayer {
     state
 }
 
+pub(super) fn overlay_is_drawn(player: &Player) -> bool {
+    !player
+        .chosen_g2g()
+        .unwrap()
+        .sent_overlay
+        .lock()
+        .unwrap()
+        .is_empty()
+}
+
 /// Overlays going on while a package plays and coming off at the end of it, which
-/// is where the page's playlist is deciding whether to advance. A `vf` change here
-/// cleared mpv's `eof-reached` for good, which is why the overlays are drawn on
-/// the OSD instead; nothing about the drawing may reach the flag or stall
-/// playback. The rule about the render thread is held in `render_thread_tests`.
+/// is where the page's playlist is deciding whether to advance.
 #[test]
 fn overlays_drawn_over_a_package_leave_the_end_of_file_flag_alone() {
     let dir = tempfile::tempdir().unwrap();
@@ -223,107 +217,92 @@ fn overlays_drawn_over_a_package_leave_the_end_of_file_flag_alone() {
     let player = loaded_player(dir.path());
     let state = overlay_state(every_overlay());
 
-    // playing, so a frame has been rendered and mpv knows where the picture is
-    pump_until(&player, |_| player.get_position().unwrap_or(0.0) > 0.0)
-        .unwrap_or_else(|last| panic!("the package never started playing, last read {last}"));
-    apply_overlays(&player, &state).unwrap();
-    assert!(
-        state.drawn_overlay.lock().unwrap().is_some(),
-        "no overlay was drawn over the playing package"
-    );
+    poll_until(&player, &state, |_| overlay_is_drawn(&player))
+        .unwrap_or_else(|last| panic!("no overlay was drawn over the package, last read {last}"));
 
-    let metadata = play_to_the_end(&player);
-    assert!(
-        metadata.contains(AT_THE_END),
+    let metadata = play_to_the_end(&player, &state);
+    assert_eq!(
+        metadata["eof"], true,
         "the package did not report eof with the overlays on: {metadata}"
     );
 
-    // the page sends the overlays again on every poll, which must not disturb
-    // anything either
-    apply_overlays(&player, &state).unwrap();
-    assert!(
-        player_metadata(&player).unwrap().contains(AT_THE_END),
-        "drawing the overlays again at the end cleared the flag"
-    );
-
     *state.overlays.lock().unwrap() = PreviewOverlays::default();
-    apply_overlays(&player, &state).unwrap();
+    let metadata: serde_json::Value =
+        serde_json::from_str(&poll_metadata(&player, &state).unwrap()).unwrap();
     assert!(
-        state.drawn_overlay.lock().unwrap().is_none(),
+        !overlay_is_drawn(&player),
         "the overlay stayed on the player after every overlay went off"
     );
-    let metadata = player_metadata(&player).unwrap();
-    assert!(
-        metadata.contains(AT_THE_END),
+    assert_eq!(
+        metadata["eof"], true,
         "clearing the overlays at the end cleared the flag: {metadata}"
     );
 }
 
 /// What the page's playlist does at the end of a row: load the next package and
-/// send one play/pause, because the pause mpv took at the end outlives the load.
+/// send one play/pause only if the metadata reports it paused.
 #[test]
-fn the_package_loaded_at_the_end_starts_on_one_play_pause() {
+fn the_package_loaded_at_the_end_clears_the_flag_and_plays() {
     let dir = tempfile::tempdir().unwrap();
     write_package(dir.path());
     let player = loaded_player(dir.path());
-    play_to_the_end(&player);
+    let state = overlay_state(PreviewOverlays::default());
+    play_to_the_end(&player, &state);
 
     player
-        .load_package_dir(&dir.path().to_string_lossy())
+        .load_package_dir(&dir.path().to_string_lossy(), None)
         .unwrap();
-    let metadata = pump_until(&player, |metadata| metadata.contains(NOT_AT_THE_END))
+    let metadata = poll_until(&player, &state, |metadata| metadata["eof"] == false)
         .unwrap_or_else(|last| panic!("the flag never cleared after the load, last read {last}"));
-    assert!(
-        metadata.contains(PAUSED),
-        "the load did not stay paused: {metadata}"
-    );
-
-    player.play_pause().unwrap();
-    pump_until(&player, |_| {
-        player.get_position().unwrap_or(0.0) > RESUMED_POSITION_SECONDS
+    if metadata["paused"] == true {
+        player.play_pause().unwrap();
+    }
+    poll_until(&player, &state, |_| {
+        player.position().unwrap_or(0.0) > RESUMED_POSITION_SECONDS
+            && player.position().unwrap_or(f64::MAX) < BEFORE_THE_FIRST_REEL_ENDS_SECONDS
     })
-    .unwrap_or_else(|last| panic!("play/pause did not restart playback, last read {last}"));
+    .unwrap_or_else(|last| panic!("the new load never played from its start, last read {last}"));
 }
 
-/// The two frame steps behind the transport bar's step buttons, on a real
-/// player: mpv fails a command name it does not know, so this is what says the
-/// names are right, and the step has to leave the player paused on the frame it
-/// moved to.
+/// The two frame steps behind the transport bar's step buttons: each has to move
+/// one frame and leave the player paused on the frame it moved to.
 #[test]
 fn a_frame_step_moves_one_frame_and_leaves_the_player_paused() {
     let dir = tempfile::tempdir().unwrap();
     write_package(dir.path());
     let player = loaded_player(dir.path());
+    let state = overlay_state(PreviewOverlays::default());
 
-    pump_until(&player, |_| {
-        player.get_position().unwrap_or(0.0) > RESUMED_POSITION_SECONDS
+    poll_until(&player, &state, |_| {
+        player.position().unwrap_or(0.0) > RESUMED_POSITION_SECONDS
     })
     .unwrap_or_else(|last| panic!("the package never started playing, last read {last}"));
     player.play_pause().unwrap();
-    let paused_at = player.get_position().unwrap();
+    poll_until(&player, &state, |metadata| metadata["paused"] == true)
+        .unwrap_or_else(|last| panic!("play/pause did not pause, last read {last}"));
+    let paused_at = player.position().unwrap();
 
-    player.command(&[FRAME_STEP]).unwrap();
-    // mpv steps by playing one frame, so the pause lands after the position moves
-    pump_until(&player, |metadata| {
-        player.get_position().unwrap_or(0.0) > paused_at && metadata.contains(PAUSED)
+    player.frame_step().unwrap();
+    poll_until(&player, &state, |metadata| {
+        player.position().unwrap_or(0.0) > paused_at && metadata["paused"] == true
     })
     .unwrap_or_else(|last| {
         panic!("the frame step did not move forward and pause, last read {last}")
     });
-    let stepped_to = player.get_position().unwrap();
+    let stepped_to = player.position().unwrap();
     assert!(
         stepped_to - paused_at < STEP_TOLERANCE_SECONDS,
         "one frame step ran from {paused_at}s to {stepped_to}s"
     );
 
-    player.command(&[FRAME_BACK_STEP]).unwrap();
-    pump_until(&player, |metadata| {
-        player.get_position().unwrap_or(0.0) < stepped_to && metadata.contains(PAUSED)
+    player.frame_back_step().unwrap();
+    poll_until(&player, &state, |metadata| {
+        player.position().unwrap_or(0.0) < stepped_to && metadata["paused"] == true
     })
     .unwrap_or_else(|last| {
         panic!("the frame step back did not move back and pause, last read {last}")
     });
-    let stepped_back_to = player.get_position().unwrap();
+    let stepped_back_to = player.position().unwrap();
     assert!(
         stepped_to - stepped_back_to < STEP_TOLERANCE_SECONDS,
         "one frame step back ran from {stepped_to}s to {stepped_back_to}s"

@@ -19,11 +19,10 @@ fn the_backend_follows_what_the_source_is() {
     let clip = directory.path().join("clip.mp4");
     write_clip(&clip, CLIP_SECONDS);
 
-    let player = Player::new_on_mpv().unwrap();
-    player.init_software().unwrap();
+    let player = Player::new_on_g2g().unwrap();
 
     player.load_source(&clip.to_string_lossy(), None).unwrap();
-    assert_eq!(player.active(), Backend::Mpv, "an mp4 is libmpv's");
+    assert_eq!(player.active(), Backend::G2g, "an mp4 is g2g's");
 
     player
         .load_source(&picture.to_string_lossy(), None)
@@ -50,8 +49,8 @@ fn the_backend_follows_what_the_source_is() {
     player.load_source(&clip.to_string_lossy(), None).unwrap();
     assert_eq!(
         player.active(),
-        Backend::Mpv,
-        "the mp4 hands mpv the surface"
+        Backend::G2g,
+        "the mp4 hands g2g the surface"
     );
     wait_until("the grok player let the package go", || {
         player.grok().duration().is_none()

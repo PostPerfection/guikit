@@ -12,7 +12,7 @@ pub(super) struct ImageSequence {
     list: NamedTempFile,
     fps: FrameRate,
     sound: Option<PathBuf>,
-    frames: usize,
+    frames: Vec<PathBuf>,
 }
 
 impl ImageSequence {
@@ -66,8 +66,17 @@ impl ImageSequence {
             list,
             fps,
             sound,
-            frames: frames.len(),
+            frames: frames.to_vec(),
         })
+    }
+
+    #[cfg(feature = "g2g")]
+    pub(super) fn g2g_source(self) -> super::g2g::G2gSource {
+        super::g2g::G2gSource::ImageSequence {
+            frames: self.frames,
+            frames_per_second: (self.fps.numerator, self.fps.denominator),
+            sound: self.sound,
+        }
     }
 
     pub(super) fn uri(&self) -> String {
@@ -78,7 +87,7 @@ impl ImageSequence {
         let fps = self.fps.as_f64();
         options.push_str(&format!(",mf-fps={fps}"));
         if let Some(sound) = &self.sound {
-            let duration = self.frames as f64 / fps;
+            let duration = self.frames.len() as f64 / fps;
             let sound = sound.to_string_lossy();
             // mpv reads %length% before an option value as its length, which lets the value hold commas
             options.push_str(&format!(
@@ -151,9 +160,27 @@ pub(super) fn direct_dpx_frames(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use postkit::timeline::{Clip, TIMELINE_FORMAT_VERSION};
+
+    pub(crate) fn write_dpx_shot(directory: &Path, name: &str, frames: u64) -> PathBuf {
+        let shot = directory.join(name);
+        std::fs::create_dir(&shot).unwrap();
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x48:r=24"])
+            .args(["-frames:v", &frames.to_string()])
+            .args(["-threads:v", "1", "-pix_fmt", "gbrp10le"])
+            .arg(shot.join("Frame %02d.dpx"))
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        shot
+    }
 
     #[test]
     fn a_dpx_timeline_keeps_the_cut_order_and_uses_its_stereo_override() {
@@ -161,31 +188,7 @@ mod tests {
         let mut clips = Vec::new();
         let mut expected = Vec::new();
         for index in 0..5 {
-            let picture = directory.path().join(format!("Shot {index}"));
-            std::fs::create_dir(&picture).unwrap();
-            let made = std::process::Command::new("ffmpeg")
-                .args([
-                    "-v",
-                    "error",
-                    "-f",
-                    "lavfi",
-                    "-i",
-                    "testsrc=s=64x48:r=24",
-                    "-frames:v",
-                    "3",
-                    "-threads:v",
-                    "1",
-                    "-pix_fmt",
-                    "gbrp10le",
-                ])
-                .arg(picture.join("Frame %02d.dpx"))
-                .output()
-                .unwrap();
-            assert!(
-                made.status.success(),
-                "{}",
-                String::from_utf8_lossy(&made.stderr)
-            );
+            let picture = write_dpx_shot(directory.path(), &format!("Shot {index}"), 3);
             expected.extend([picture.join("Frame 02.dpx"), picture.join("Frame 03.dpx")]);
             clips.push(Clip {
                 picture,

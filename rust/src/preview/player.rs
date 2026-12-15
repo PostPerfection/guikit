@@ -8,7 +8,7 @@ use postkit::mpv_render::{MpvRenderPlayer, NativeDisplay};
 use serde::Deserialize;
 
 #[cfg(feature = "g2g")]
-use super::g2g::{g2g_chosen, G2gPlayer};
+use super::g2g::{g2g_chosen, G2gPlayer, G2gSource};
 use super::{yes_or_no, FRAME_BACK_STEP, FRAME_STEP, PAUSE_PROPERTY};
 
 const FORCED_TITLE_PROPERTY: &str = "force-media-title";
@@ -72,14 +72,6 @@ impl Player {
             g2g,
             backend: Mutex::new(Backend::Mpv),
         })
-    }
-
-    #[cfg(test)]
-    pub(super) fn new_on_mpv() -> Result<Self, String> {
-        Self::with_g2g(
-            #[cfg(feature = "g2g")]
-            None,
-        )
     }
 
     #[cfg(all(test, feature = "g2g"))]
@@ -256,7 +248,11 @@ impl Player {
         }
         #[cfg(feature = "g2g")]
         if self.g2g.is_some() {
-            return self.load_g2g(path, None, play_state);
+            let source = G2gSource::File {
+                source: path.to_string(),
+                title: None,
+            };
+            return self.load_g2g(source, play_state);
         }
         let pause_option = format!("{PAUSE_PROPERTY}={}", yes_or_no(play_state.is_paused()));
         self.load_mpv_uri(path, &pause_option)
@@ -274,7 +270,11 @@ impl Player {
         #[cfg(feature = "g2g")]
         if self.g2g.is_some() {
             let source = postkit::mpv::package_source(Path::new(path))?;
-            return self.load_g2g(&source.uri, source.title.as_deref(), PlayState::Playing);
+            let source = G2gSource::File {
+                source: source.uri,
+                title: source.title,
+            };
+            return self.load_g2g(source, PlayState::Playing);
         }
         self.start_mpv(path);
         self.mpv.load_package_dir(path)
@@ -289,17 +289,15 @@ impl Player {
     }
 
     #[cfg(feature = "g2g")]
-    pub fn load_g2g(
-        &self,
-        source: &str,
-        title: Option<&str>,
-        play_state: PlayState,
-    ) -> Result<(), String> {
-        self.take_over(Backend::G2g, source);
+    pub fn load_g2g(&self, source: G2gSource, play_state: PlayState) -> Result<(), String> {
+        let path = match &source {
+            G2gSource::File { source, .. } => source.clone(),
+            G2gSource::ImageSequence { frames, .. } => frames[0].display().to_string(),
+        };
+        self.take_over(Backend::G2g, &path);
         self.mpv.stop()?;
         self.grok.stop();
-        self.g2g_player()
-            .load(source, title, play_state.is_paused())
+        self.g2g_player().load(source, play_state.is_paused())
     }
 
     fn start_grok(

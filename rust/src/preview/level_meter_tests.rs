@@ -44,16 +44,12 @@ fn audio_levels(player: &Player) -> serde_json::Value {
 fn the_poll_carries_each_channel_level_while_the_meter_is_on() {
     let directory = tempfile::tempdir().unwrap();
     let sound = stereo_tone(directory.path());
-    let player = Player::new_on_mpv().unwrap();
-    // never the real sound device
-    player.mpv().set_property("ao", "null").unwrap();
-    player.init_software().unwrap();
-    player.mpv().set_property("aid", "auto").unwrap();
+    let player = Player::new_on_g2g().unwrap();
     assert!(audio_levels(&player).is_null(), "the meter starts off");
 
     set_level_meter(&player, true).unwrap();
     player.load_source(&sound.to_string_lossy(), None).unwrap();
-    assert_eq!(player.active(), Backend::Mpv);
+    assert_eq!(player.active(), Backend::G2g);
     wait_until("the left channel was measured", || {
         audio_levels(&player)[0]["peak_dbfs"]
             .as_f64()

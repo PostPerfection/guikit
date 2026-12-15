@@ -1,10 +1,10 @@
 use std::ffi::{c_void, CString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use g2g_player::{
-    EndFile, Event, GlRenderContext, GlTarget, LoadOptions, Lowres, Media,
+    EndFile, Event, GlRenderContext, GlTarget, ImageSequence, LoadOptions, Lowres, Media,
     OverlayRectangle as G2gOverlayRectangle, Player, Property, PropertyChange,
     SoftwareRenderContext, SoftwareTarget, VideoSize,
 };
@@ -37,19 +37,26 @@ struct RenderOnGlThread(GlRenderContext);
 // SAFETY: the hosts create the render context and render it on their GL thread, and no other thread touches it
 unsafe impl Send for RenderOnGlThread {}
 
-struct LoadedSource {
-    // a path or an edl:// uri
-    source: String,
-    // mpv shows a forced composition title in place of the filename
-    title: Option<String>,
+pub enum G2gSource {
+    File {
+        // a path or an edl:// uri
+        source: String,
+        // mpv shows a forced composition title in place of the filename
+        title: Option<String>,
+    },
+    ImageSequence {
+        frames: Vec<PathBuf>,
+        frames_per_second: (u32, u32),
+        sound: Option<PathBuf>,
+    },
 }
 
 pub struct G2gPlayer {
     player: Player,
     render: Mutex<Option<RenderOnGlThread>>,
     software_render: Mutex<Option<SoftwareRenderContext>>,
-    loaded: Mutex<Option<LoadedSource>>,
-    sent_overlay: Mutex<Vec<OverlayRectangle>>,
+    loaded: Mutex<Option<G2gSource>>,
+    pub(super) sent_overlay: Mutex<Vec<OverlayRectangle>>,
     picture_filters_set: Mutex<bool>,
     // g2g-player drops its subtitle files on every load, as mpv does
     subtitle_files: Mutex<SubtitleTracks>,
@@ -168,22 +175,38 @@ impl G2gPlayer {
         render.render(target).map_err(|error| format!("{error:?}"))
     }
 
-    pub fn load(&self, source: &str, title: Option<&str>, paused: bool) -> Result<(), String> {
-        let uri = source_uri(source)?;
+    fn play(&self, source: &G2gSource, options: LoadOptions) -> Result<(), String> {
+        let uri;
+        let media = match source {
+            G2gSource::File { source, .. } => {
+                uri = source_uri(source)?;
+                Media::Uri(&uri)
+            }
+            G2gSource::ImageSequence {
+                frames,
+                frames_per_second,
+                sound,
+            } => Media::ImageSequence(ImageSequence {
+                frames,
+                frames_per_second: *frames_per_second,
+                sound: sound.as_deref(),
+            }),
+        };
+        self.player
+            .load(media, options)
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn load(&self, source: G2gSource, paused: bool) -> Result<(), String> {
         // guikit takes mpv's filters off before every load
         self.set_picture_filters(None)?;
         let options = LoadOptions {
             start: None,
             pause: Some(paused),
         };
-        self.player
-            .load(Media::Uri(&uri), options)
-            .map_err(|error| error.to_string())?;
+        self.play(&source, options)?;
         *self.subtitle_files.lock().unwrap() = SubtitleTracks::default();
-        *self.loaded.lock().unwrap() = Some(LoadedSource {
-            source: source.to_string(),
-            title: title.map(str::to_string),
-        });
+        *self.loaded.lock().unwrap() = Some(source);
         Ok(())
     }
 
@@ -195,16 +218,14 @@ impl G2gPlayer {
             return Ok(());
         };
         // g2g-player decodes a timeline's clips inside edlsrc, which lowres does not reach
-        if loaded.source.starts_with(EDL_SCHEME) {
+        if matches!(loaded, G2gSource::File { source, .. } if source.starts_with(EDL_SCHEME)) {
             return Ok(());
         }
         let options = LoadOptions {
             start: self.position().map(Duration::from_secs_f64),
             pause: Some(self.paused()),
         };
-        self.player
-            .load(Media::Uri(&source_uri(&loaded.source)?), options)
-            .map_err(|error| error.to_string())?;
+        self.play(loaded, options)?;
         let subtitle_files = std::mem::take(&mut *self.subtitle_files.lock().unwrap());
         for track in SUBTITLE_TRACK_SLOTS {
             if let Some(path) = &track.state_in(&subtitle_files).file_path {
@@ -224,6 +245,15 @@ impl G2gPlayer {
 
     pub fn is_loaded(&self) -> bool {
         self.loaded.lock().unwrap().is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn track_kinds(&self) -> Vec<g2g_player::StreamType> {
+        self.player
+            .track_list()
+            .iter()
+            .map(|track| track.kind)
+            .collect()
     }
 
     fn paused(&self) -> bool {
@@ -449,15 +479,17 @@ impl G2gPlayer {
 
     pub(super) fn metadata_json(&self) -> Result<String, String> {
         self.print_failures();
-        let filename = self.loaded.lock().unwrap().as_ref().and_then(|loaded| {
-            let file_name = || {
-                Some(&loaded.source)
-                    .filter(|source| !source.starts_with(EDL_SCHEME))
-                    .and_then(|path| Path::new(path).file_name())
+        let filename = match self.loaded.lock().unwrap().as_ref() {
+            Some(G2gSource::File {
+                title: Some(title), ..
+            }) => Some(title.clone()),
+            Some(G2gSource::File { source, .. }) if !source.starts_with(EDL_SCHEME) => {
+                Path::new(source)
+                    .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
-            };
-            loaded.title.clone().or_else(file_name)
-        });
+            }
+            _ => None,
+        };
         let base = serde_json::json!({
             "position": self.position(),
             "duration": self.duration(),
@@ -522,7 +554,11 @@ mod tests {
         write_mpeg2_clip(&clip);
         let player = G2gPlayer::new();
         player.discard_sound();
-        player.load(&clip.to_string_lossy(), None, true).unwrap();
+        let source = G2gSource::File {
+            source: clip.to_string_lossy().into_owned(),
+            title: None,
+        };
+        player.load(source, true).unwrap();
         player
             .set_decode_scale(DecodeScale::Half.g2g_lowres())
             .unwrap();
@@ -561,7 +597,11 @@ mod tests {
         write_mpeg2_clip(&clip);
         let player = G2gPlayer::new();
         player.discard_sound();
-        player.load(&clip.to_string_lossy(), None, false).unwrap();
+        let source = G2gSource::File {
+            source: clip.to_string_lossy().into_owned(),
+            title: None,
+        };
+        player.load(source, false).unwrap();
         let decoder_fps = || {
             let metadata: serde_json::Value =
                 serde_json::from_str(&player.metadata_json().unwrap()).unwrap();

@@ -3,13 +3,15 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use g2g_player::StreamType;
 use postkit::encode::{FrameRate, SourceColour};
 use postkit::picture_processing::{Fit, PictureProcessing, Placement};
 use postkit::pipeline::EncodeRunOptions;
 use postkit::timeline::{Clip, ClipSound, SoundTrack, Timeline, TIMELINE_FORMAT_VERSION};
 
-use super::end_of_file_tests::{overlay_state, pump_until, write_clip};
+use super::end_of_file_tests::{overlay_state, write_clip};
 use super::grok_fixture::wait_until;
+use super::image_sequence::tests::write_dpx_shot;
 use super::timeline_preview::{TimelineRenderProgress, TIMELINE_LOAD_CANCELLED};
 use super::{
     load_timeline, poll_metadata, stop_preview, Backend, PlayState, Player, PreviewOverlays,
@@ -21,16 +23,15 @@ const CLIP_FPS: u32 = 24;
 // half a second of the first clip, then all of the second
 const FIRST_CLIP_FRAMES: (u64, u64) = (6, 18);
 const SECOND_CLIP_FRAMES: (u64, u64) = (0, 24);
-pub(super) const TIMELINE_SECONDS: f64 = 1.5;
-pub(super) const FRAME_SECONDS: f64 = 1.0 / CLIP_FPS as f64;
-pub(super) const INTO_THE_SECOND_CLIP_SECONDS: f64 = 0.6;
-const PICTURE_AND_SOUND_TRACKS: i64 = 2;
+const TIMELINE_SECONDS: f64 = 1.5;
+const FRAME_SECONDS: f64 = 1.0 / CLIP_FPS as f64;
+const INTO_THE_SECOND_CLIP_SECONDS: f64 = 0.6;
 const CLIP_SUBTITLES: &str = "1\n00:00:00,000 --> 00:00:01,000\nhello\n";
 // a quarter second of the first clip, two seconds of black, then all of the second
 const GAPPED_FIRST_CLIP_FRAMES: (u64, u64) = (0, 6);
 const GAPPED_SECOND_CLIP_START: u64 = 54;
-pub(super) const GAPPED_TIMELINE_SECONDS: f64 = 3.25;
-pub(super) const INTO_THE_GAP_SECONDS: f64 = 0.5;
+const GAPPED_TIMELINE_SECONDS: f64 = 3.25;
+const INTO_THE_GAP_SECONDS: f64 = 0.5;
 
 fn clip(picture: PathBuf, start: u64, (in_frame, out_frame): (u64, u64)) -> Clip {
     Clip {
@@ -47,7 +48,7 @@ fn clip(picture: PathBuf, start: u64, (in_frame, out_frame): (u64, u64)) -> Clip
     }
 }
 
-pub(super) fn tone(directory: &Path) -> PathBuf {
+fn tone(directory: &Path) -> PathBuf {
     let sound = directory.join("tone.wav");
     let output = std::process::Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
@@ -63,7 +64,7 @@ pub(super) fn tone(directory: &Path) -> PathBuf {
     sound
 }
 
-pub(super) fn two_clips(directory: &Path, sound: SoundTrack) -> Timeline {
+fn two_clips(directory: &Path, sound: SoundTrack) -> Timeline {
     let first = directory.join("first.mov");
     let second = directory.join("second.mov");
     write_clip(&first, 1);
@@ -81,7 +82,7 @@ pub(super) fn two_clips(directory: &Path, sound: SoundTrack) -> Timeline {
     }
 }
 
-pub(super) fn gapped_clips(directory: &Path) -> Timeline {
+fn gapped_clips(directory: &Path) -> Timeline {
     let first = directory.join("first.mov");
     let second = directory.join("second.mov");
     write_clip(&first, 1);
@@ -92,7 +93,7 @@ pub(super) fn gapped_clips(directory: &Path) -> Timeline {
     ])
 }
 
-pub(super) fn held_still_then_clip(directory: &Path) -> Timeline {
+fn held_still_then_clip(directory: &Path) -> Timeline {
     let clip_after = directory.join("after.mov");
     write_clip(&clip_after, 1);
     let card = write_card(directory);
@@ -102,17 +103,29 @@ pub(super) fn held_still_then_clip(directory: &Path) -> Timeline {
     ])
 }
 
+fn metadata(player: &Player, state: &PreviewPlayer) -> serde_json::Value {
+    serde_json::from_str(&poll_metadata(player, state).unwrap()).unwrap()
+}
+
+fn duration_once_read(player: &Player) -> f64 {
+    wait_until("g2g reading the duration", || player.duration().is_ok());
+    player.duration().unwrap()
+}
+
+fn play_past(player: &Player, seconds: f64) {
+    wait_until(&format!("the timeline playing past {seconds}s"), || {
+        player.position().unwrap_or(0.0) > seconds
+    });
+}
+
 #[test]
-fn an_mpv_timeline_lasts_as_long_as_its_clips_and_reports_the_clip_it_plays() {
+fn a_timeline_lasts_as_long_as_its_clips_and_reports_the_clip_it_plays() {
     let directory = tempfile::tempdir().unwrap();
     let timeline = two_clips(
         directory.path(),
         SoundTrack::Override(tone(directory.path())),
     );
-    let player = Player::new_on_mpv().unwrap();
-    // never the real sound device
-    player.mpv().set_property("ao", "null").unwrap();
-    player.init_software().unwrap();
+    let player = Player::new_on_g2g().unwrap();
     let state = overlay_state(PreviewOverlays::default());
 
     load_timeline(
@@ -125,27 +138,22 @@ fn an_mpv_timeline_lasts_as_long_as_its_clips_and_reports_the_clip_it_plays() {
         &mut |_| {},
     )
     .unwrap();
-    assert_eq!(player.active(), Backend::Mpv);
-    pump_until(player.mpv(), |_| player.mpv().get_duration().is_ok())
-        .unwrap_or_else(|last| panic!("mpv never read the timeline, last read {last}"));
-    let duration = player.mpv().get_duration().unwrap();
+    assert_eq!(player.active(), Backend::G2g);
+    let duration = duration_once_read(&player);
     assert!(
         (duration - TIMELINE_SECONDS).abs() < FRAME_SECONDS,
-        "mpv plays the timeline for {duration}s"
+        "g2g plays the timeline for {duration}s"
     );
     assert_eq!(state.timeline_duration(), Some(TIMELINE_SECONDS));
-    let tracks = player
-        .mpv()
-        .get_property_string("track-list/count")
-        .unwrap();
-    assert_eq!(tracks, PICTURE_AND_SOUND_TRACKS.to_string());
 
-    pump_until(player.mpv(), |_| {
-        player.mpv().get_position().unwrap_or(0.0) > INTO_THE_SECOND_CLIP_SECONDS
-    })
-    .unwrap_or_else(|last| panic!("the timeline never reached its second clip, last read {last}"));
-    let metadata: serde_json::Value =
-        serde_json::from_str(&poll_metadata(&player, &state).unwrap()).unwrap();
+    play_past(&player, INTO_THE_SECOND_CLIP_SECONDS);
+    let track_kinds = player.chosen_g2g().unwrap().track_kinds();
+    assert_eq!(track_kinds.len(), 2, "{track_kinds:?}");
+    assert!(
+        track_kinds.contains(&StreamType::Video) && track_kinds.contains(&StreamType::Audio),
+        "{track_kinds:?}"
+    );
+    let metadata = metadata(&player, &state);
     assert_eq!(metadata["timeline_clip_index"], 1, "{metadata}");
     assert!(
         metadata["timeline_position"].as_f64().unwrap() > INTO_THE_SECOND_CLIP_SECONDS,
@@ -154,7 +162,7 @@ fn an_mpv_timeline_lasts_as_long_as_its_clips_and_reports_the_clip_it_plays() {
 }
 
 #[test]
-fn clearing_an_mpv_timeline_removes_the_sound_and_subtitles_rendered_for_it() {
+fn clearing_a_timeline_removes_the_sound_and_subtitles_rendered_for_it() {
     let directory = tempfile::tempdir().unwrap();
     let picture = directory.path().join("clip.mov");
     write_clip(&picture, 1);
@@ -176,10 +184,7 @@ fn clearing_an_mpv_timeline_removes_the_sound_and_subtitles_rendered_for_it() {
     let work_dir = directory.path().join("work");
     let sound_file = work_dir.join(TIMELINE_SOUND_FILE);
     let subtitle_file = work_dir.join(TIMELINE_SUBTITLE_FILE);
-    let player = Player::new_on_mpv().unwrap();
-    // never the real sound device
-    player.mpv().set_property("ao", "null").unwrap();
-    player.init_software().unwrap();
+    let player = Player::new_on_g2g().unwrap();
     let state = overlay_state(PreviewOverlays::default());
 
     load_timeline(
@@ -210,15 +215,12 @@ fn clearing_an_mpv_timeline_removes_the_sound_and_subtitles_rendered_for_it() {
 }
 
 #[test]
-fn an_mpv_timeline_plays_black_through_a_gap_and_reports_no_clip_there() {
+fn a_timeline_plays_black_through_a_gap_and_reports_no_clip_there() {
     let directory = tempfile::tempdir().unwrap();
     let timeline = gapped_clips(directory.path());
     let work_dir = directory.path().join("work");
     let black_file = work_dir.join(TIMELINE_BLACK_FILE);
-    let player = Player::new_on_mpv().unwrap();
-    // never the real sound device
-    player.mpv().set_property("ao", "null").unwrap();
-    player.init_software().unwrap();
+    let player = Player::new_on_g2g().unwrap();
     let state = overlay_state(PreviewOverlays::default());
 
     load_timeline(
@@ -232,20 +234,14 @@ fn an_mpv_timeline_plays_black_through_a_gap_and_reports_no_clip_there() {
     )
     .unwrap();
     assert!(black_file.exists());
-    pump_until(player.mpv(), |_| player.mpv().get_duration().is_ok())
-        .unwrap_or_else(|last| panic!("mpv never read the timeline, last read {last}"));
-    let duration = player.mpv().get_duration().unwrap();
+    let duration = duration_once_read(&player);
     assert!(
         (duration - GAPPED_TIMELINE_SECONDS).abs() < FRAME_SECONDS,
-        "mpv plays the timeline for {duration}s"
+        "g2g plays the timeline for {duration}s"
     );
 
-    pump_until(player.mpv(), |_| {
-        player.mpv().get_position().unwrap_or(0.0) > INTO_THE_GAP_SECONDS
-    })
-    .unwrap_or_else(|last| panic!("the timeline never reached its gap, last read {last}"));
-    let metadata: serde_json::Value =
-        serde_json::from_str(&poll_metadata(&player, &state).unwrap()).unwrap();
+    play_past(&player, INTO_THE_GAP_SECONDS);
+    let metadata = metadata(&player, &state);
     assert!(metadata["timeline_clip_index"].is_null(), "{metadata}");
 
     state.clear_timeline();
@@ -261,41 +257,32 @@ const CLIP_WIDTH: u32 = 320;
 const CLIP_HEIGHT: u32 = 180;
 
 // half a second covers twelve frames of a timeline that plays
-pub(super) const PAUSED_WATCH: Duration = Duration::from_millis(500);
+const PAUSED_WATCH: Duration = Duration::from_millis(500);
 
-// pumps for PAUSED_WATCH once the load is read, and returns the furthest position seen
 fn furthest_position_once_loaded(player: &Player) -> f64 {
-    pump_until(player.mpv(), |_| player.mpv().get_duration().is_ok())
-        .unwrap_or_else(|last| panic!("mpv never read the load, last read {last}"));
+    duration_once_read(player);
     let watched = Instant::now();
     let mut furthest: f64 = 0.0;
-    pump_until(player.mpv(), |_| {
-        furthest = furthest.max(player.mpv().get_position().unwrap_or(0.0));
+    wait_until("the paused watch ending", || {
+        furthest = furthest.max(player.position().unwrap_or(0.0));
         watched.elapsed() > PAUSED_WATCH
-    })
-    .unwrap();
+    });
     furthest
 }
 
-pub(super) fn reports_paused(player: &Player, state: &PreviewPlayer) -> bool {
-    let metadata: serde_json::Value =
-        serde_json::from_str(&poll_metadata(player, state).unwrap()).unwrap();
-    metadata["paused"] == true
-}
-
 #[test]
-fn a_clip_source_and_a_timeline_loaded_paused_on_mpv_stay_on_their_first_frame() {
+fn a_clip_source_and_a_timeline_loaded_paused_stay_on_their_first_frame() {
     let directory = tempfile::tempdir().unwrap();
     let timeline = two_clips(directory.path(), SoundTrack::PerClip);
     let first = timeline.clips[0].picture.clone();
-    let player = software_player();
+    let player = Player::new_on_g2g().unwrap();
     let state = overlay_state(PreviewOverlays::default());
 
     player
         .load_source_with_packages(&first.to_string_lossy(), None, &[], PlayState::Paused)
         .unwrap();
     assert_eq!(furthest_position_once_loaded(&player), 0.0);
-    assert!(reports_paused(&player, &state));
+    assert_eq!(metadata(&player, &state)["paused"], true);
 
     load_timeline(
         &player,
@@ -308,7 +295,7 @@ fn a_clip_source_and_a_timeline_loaded_paused_on_mpv_stay_on_their_first_frame()
     )
     .unwrap();
     assert_eq!(furthest_position_once_loaded(&player), 0.0);
-    assert!(reports_paused(&player, &state));
+    assert_eq!(metadata(&player, &state)["paused"], true);
 }
 
 fn write_card(directory: &Path) -> PathBuf {
@@ -328,7 +315,7 @@ fn write_card(directory: &Path) -> PathBuf {
     card
 }
 
-pub(super) fn fitted_to_the_clips() -> EncodeRunOptions {
+fn fitted_to_the_clips() -> EncodeRunOptions {
     EncodeRunOptions {
         fps: FrameRate::whole(CLIP_FPS),
         source_colour: SourceColour::KeepRgb,
@@ -357,25 +344,17 @@ fn timeline_of(clips: Vec<Clip>) -> Timeline {
     }
 }
 
-fn software_player() -> Player {
-    let player = Player::new_on_mpv().unwrap();
-    // never the real sound device
-    player.mpv().set_property("ao", "null").unwrap();
-    player.init_software().unwrap();
-    player
-}
-
-pub(super) const HELD_FRAMES: u64 = 24;
-pub(super) const INTO_THE_STILL_SECONDS: f64 = 0.1;
-pub(super) const INTO_THE_CLIP_AFTER_SECONDS: f64 = 1.1;
-pub(super) const HELD_STILL_TIMELINE_SECONDS: f64 = 2.0;
+const HELD_FRAMES: u64 = 24;
+const INTO_THE_STILL_SECONDS: f64 = 0.1;
+const INTO_THE_CLIP_AFTER_SECONDS: f64 = 1.1;
+const HELD_STILL_TIMELINE_SECONDS: f64 = 2.0;
 
 #[test]
-fn a_held_still_on_layer_0_renders_and_plays_on_mpv_before_the_clip_after_it() {
+fn a_held_still_on_layer_0_renders_and_plays_before_the_clip_after_it() {
     let directory = tempfile::tempdir().unwrap();
     let timeline = held_still_then_clip(directory.path());
     let work_dir = directory.path().join("work");
-    let player = software_player();
+    let player = Player::new_on_g2g().unwrap();
     let state = overlay_state(PreviewOverlays::default());
     let mut progress = Vec::new();
 
@@ -412,23 +391,17 @@ fn a_held_still_on_layer_0_renders_and_plays_on_mpv_before_the_clip_after_it() {
             .collect();
     assert_eq!(stretches.len(), 1, "{stretches:?}");
 
-    pump_until(player.mpv(), |_| player.mpv().get_duration().is_ok())
-        .unwrap_or_else(|last| panic!("mpv never read the timeline, last read {last}"));
-    let duration = player.mpv().get_duration().unwrap();
+    let duration = duration_once_read(&player);
     assert!(
         (duration - HELD_STILL_TIMELINE_SECONDS).abs() < FRAME_SECONDS,
-        "mpv plays the timeline for {duration}s"
+        "g2g plays the timeline for {duration}s"
     );
     for (seconds, clip_index) in [
         (INTO_THE_STILL_SECONDS, 0),
         (INTO_THE_CLIP_AFTER_SECONDS, 1),
     ] {
-        pump_until(player.mpv(), |_| {
-            player.mpv().get_position().unwrap_or(0.0) > seconds
-        })
-        .unwrap_or_else(|last| panic!("the timeline never reached {seconds}s, last read {last}"));
-        let metadata: serde_json::Value =
-            serde_json::from_str(&poll_metadata(&player, &state).unwrap()).unwrap();
+        play_past(&player, seconds);
+        let metadata = metadata(&player, &state);
         assert_eq!(metadata["timeline_clip_index"], clip_index, "{metadata}");
     }
 
@@ -453,7 +426,7 @@ fn the_loader_refuses_build_options_that_do_not_match_the_timeline() {
             ..clip(card, 0, (0, HELD_FRAMES))
         },
     ]);
-    let player = software_player();
+    let player = Player::new_on_g2g().unwrap();
     let state = overlay_state(PreviewOverlays::default());
     let work_dir = directory.path().join("work");
 
@@ -538,13 +511,13 @@ fn assert_cancelled_during_its_render(
 }
 
 fn nothing_is_loaded(player: &Player, state: &PreviewPlayer) -> bool {
-    state.timeline_duration().is_none() && player.mpv().get_property_string("path").is_err()
+    state.timeline_duration().is_none() && !player.chosen_g2g().unwrap().is_loaded()
 }
 
 #[test]
 fn stopping_the_preview_cancels_a_timeline_render() {
     let directory = tempfile::tempdir().unwrap();
-    let player = software_player();
+    let player = Player::new_on_g2g().unwrap();
     let state = overlay_state(PreviewOverlays::default());
     assert_cancelled_during_its_render(&player, &state, directory.path(), || {
         // the test state has no surface, and the stop cancels before it asks for one
@@ -559,7 +532,7 @@ fn stopping_the_preview_cancels_a_timeline_render() {
 #[test]
 fn the_cancel_command_cancels_a_timeline_render() {
     let directory = tempfile::tempdir().unwrap();
-    let player = software_player();
+    let player = Player::new_on_g2g().unwrap();
     let state = overlay_state(PreviewOverlays::default());
     assert_cancelled_during_its_render(&player, &state, directory.path(), || {
         state.cancel_timeline_render()
@@ -574,7 +547,7 @@ fn a_newer_load_cancels_a_timeline_render_and_plays_once_it_has_stopped() {
     write_clip(&picture, 1);
     let newer = timeline_of(vec![clip(picture, 0, SECOND_CLIP_FRAMES)]);
     let work_dir = directory.path().join("work");
-    let player = software_player();
+    let player = Player::new_on_g2g().unwrap();
     let state = overlay_state(PreviewOverlays::default());
     std::thread::scope(|scope| {
         let mut newer_load = None;
@@ -599,4 +572,102 @@ fn a_newer_load_cancels_a_timeline_render_and_plays_once_it_has_stopped() {
         assert_eq!(newer_load.unwrap().join().unwrap(), Ok(None));
     });
     assert_eq!(state.timeline_duration(), Some(1.0));
+}
+
+fn rewrite_as_ffv1(path: &Path) {
+    let output = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=1920x1080:rate=24:duration=1")
+        .args(["-frames:v", "24", "-c:v", "ffv1"])
+        .arg(path)
+        .output()
+        .expect("ffmpeg");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_timeline_of_ffv1_clips_lasts_as_long_as_its_clips() {
+    let directory = tempfile::tempdir().unwrap();
+    let timeline = two_clips(
+        directory.path(),
+        SoundTrack::Override(tone(directory.path())),
+    );
+    for clip in &timeline.clips {
+        rewrite_as_ffv1(&clip.picture);
+    }
+    let player = Player::new_on_g2g().unwrap();
+    let state = overlay_state(PreviewOverlays::default());
+
+    load_timeline(
+        &player,
+        &state,
+        timeline,
+        None,
+        PlayState::Playing,
+        directory.path(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let duration = duration_once_read(&player);
+    assert!(
+        (duration - TIMELINE_SECONDS).abs() < FRAME_SECONDS,
+        "g2g plays the timeline for {duration}s"
+    );
+    play_past(&player, INTO_THE_SECOND_CLIP_SECONDS);
+    assert_eq!(metadata(&player, &state)["timeline_clip_index"], 1);
+}
+
+const DPX_SHOT_FRAMES: u64 = 12;
+
+#[test]
+fn a_dpx_timeline_plays_its_frames_and_sound_directly() {
+    let directory = tempfile::tempdir().unwrap();
+    let first = write_dpx_shot(directory.path(), "first", DPX_SHOT_FRAMES);
+    let second = write_dpx_shot(directory.path(), "second", DPX_SHOT_FRAMES);
+    let timeline = Timeline {
+        sound: SoundTrack::Override(tone(directory.path())),
+        ..timeline_of(vec![
+            clip(first, 0, (0, DPX_SHOT_FRAMES)),
+            clip(second, DPX_SHOT_FRAMES, (0, DPX_SHOT_FRAMES)),
+        ])
+    };
+    let work_dir = directory.path().join("work");
+    let player = Player::new_on_g2g().unwrap();
+    let state = overlay_state(PreviewOverlays::default());
+
+    load_timeline(
+        &player,
+        &state,
+        timeline,
+        Some(&EncodeRunOptions::default()),
+        PlayState::Playing,
+        &work_dir,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(player.active(), Backend::G2g);
+    assert!(
+        !work_dir.join(TIMELINE_MPV_STRETCHES_DIRECTORY).exists(),
+        "the frames were rendered to a stretch instead of played directly"
+    );
+    let duration = duration_once_read(&player);
+    let frames_seconds = (2 * DPX_SHOT_FRAMES) as f64 * FRAME_SECONDS;
+    assert!(
+        (duration - frames_seconds).abs() < FRAME_SECONDS,
+        "g2g plays the frames for {duration}s"
+    );
+
+    play_past(&player, frames_seconds / 2.0 + FRAME_SECONDS);
+    let track_kinds = player.chosen_g2g().unwrap().track_kinds();
+    assert!(
+        track_kinds.contains(&StreamType::Video) && track_kinds.contains(&StreamType::Audio),
+        "{track_kinds:?}"
+    );
+    let metadata = metadata(&player, &state);
+    assert_eq!(metadata["timeline_clip_index"], 1, "{metadata}");
+    assert_eq!(metadata["shown_frame_width"], 64, "{metadata}");
 }

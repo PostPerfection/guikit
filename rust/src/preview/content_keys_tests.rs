@@ -74,13 +74,12 @@ fn an_encrypted_package_plays_on_grok_with_its_keys() {
 }
 
 #[test]
-fn content_keys_for_an_mpv_source_are_refused() {
+fn content_keys_for_a_g2g_source_are_refused() {
     let directory = tempfile::tempdir().unwrap();
     let clip = directory.path().join("clip.mp4");
     write_clip(&clip, CLIP_SECONDS);
 
-    let player = Player::new_on_mpv().unwrap();
-    player.init_software().unwrap();
+    let player = Player::new_on_g2g().unwrap();
 
     let error = player
         .load_source(&clip.to_string_lossy(), Some(keys_file(directory.path())))

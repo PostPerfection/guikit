@@ -378,6 +378,10 @@ fn load_image_sequence(
     play_state: PlayState,
 ) -> Result<(), String> {
     state.forget_loaded_file(player.mpv())?;
+    #[cfg(feature = "g2g")]
+    if player.chosen_g2g().is_some() {
+        return player.load_g2g(sequence.g2g_source(), play_state);
+    }
     let mut file_options =
         reload_file_options(play_state.is_paused(), None, &SubtitleTracks::default());
     sequence.append_file_options(&mut file_options);
@@ -578,7 +582,11 @@ fn load_mpv_timeline(
         };
         #[cfg(feature = "g2g")]
         if let Some(g2g) = player.chosen_g2g() {
-            player.load_g2g(&uri, None, play_state)?;
+            let source = g2g::G2gSource::File {
+                source: uri.clone(),
+                title: None,
+            };
+            player.load_g2g(source, play_state)?;
             if let Some(subtitle) = &subtitle {
                 g2g.set_subtitle_file(SubtitleTrackSlot::Subtitle, Some(subtitle))?;
             }
@@ -1329,11 +1337,8 @@ mod backend_selection_tests;
 #[cfg(test)]
 mod end_of_file_tests;
 
-#[cfg(test)]
-mod mpv_timeline_tests;
-
 #[cfg(all(test, feature = "g2g"))]
-mod g2g_timeline_tests;
+mod timeline_tests;
 
 #[cfg(all(test, feature = "g2g"))]
 mod g2g_software_render_tests;

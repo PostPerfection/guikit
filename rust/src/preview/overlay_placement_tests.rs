@@ -1,19 +1,14 @@
-//! Where the overlays land, read off the pixels a real libmpv renders.
+//! Where the overlays land, read off the pixels g2g-player renders.
 //!
-//! mpv stretches an overlay's canvas over the whole surface, so a drawing meant
-//! for the picture has to be placed on it. A clip is rendered into a square
-//! surface through the software renderer, which leaves the picture between bars
-//! the way the preview panel does, and the drawn pixels are looked for on the
-//! picture.
+//! A clip is rendered into a square surface through the software renderer, which
+//! leaves the picture between bars the way the preview panel does, and the drawn
+//! pixels are looked for on the picture.
 
-use std::time::{Duration, Instant};
+use super::end_of_file_tests::overlay_state;
+use super::grok_fixture::wait_until;
+use super::{poll_metadata, Player, PreviewOverlays};
 
-use postkit::mpv_render::{MpvRenderPlayer, OsdAssOverlay};
-
-use super::overlays::{overlay_drawing, OsdRectangle, PreviewOverlays, SourceSize};
-use super::{read_osd_rectangle, QC_OVERLAY_ID};
-
-/// A square surface for a 16:9 clip, so mpv has bars to leave.
+/// A square surface for a 16:9 clip, which puts bars above and below the picture.
 const SURFACE_SIDE: usize = 400;
 const BYTES_PER_PIXEL: usize = 4;
 const CLIP_WIDTH: u32 = 320;
@@ -23,12 +18,8 @@ const CLIP_HEIGHT: u32 = 180;
 /// a black clip, so anything lit at all is the drawing.
 const DRAWN_ON: u8 = 60;
 /// How far off the picture's edge the outermost drawn pixel may sit, in surface
-/// pixels: the canvas is scaled by a fraction, and libass antialiases the edge it
-/// lands between.
+/// pixels: the picture is scaled by a fraction onto the surface.
 const EDGE_TOLERANCE: usize = 2;
-
-const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
-const POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 pub(super) fn write_solid_clip(path: &std::path::Path, colour: &str) {
     let out = std::process::Command::new("ffmpeg")
@@ -53,83 +44,26 @@ pub(super) fn write_solid_clip(path: &std::path::Path, colour: &str) {
     );
 }
 
-struct Surface {
-    player: MpvRenderPlayer,
-    pixels: Vec<u8>,
-}
-
-impl Surface {
-    fn playing(clip: &std::path::Path) -> Self {
-        let player = MpvRenderPlayer::new().unwrap();
-        player.init_software().unwrap();
-        player.load_file(&clip.to_string_lossy()).unwrap();
-        Surface {
-            player,
-            pixels: vec![0u8; SURFACE_SIDE * SURFACE_SIDE * BYTES_PER_PIXEL],
-        }
-    }
-
-    /// An overlay change reaches the surface a frame or two later, so this takes
-    /// several rather than one.
-    fn render_frames(&mut self, count: usize) {
-        let deadline = Instant::now() + FRAME_TIMEOUT;
-        let mut drawn = 0;
-        while Instant::now() < deadline && drawn < count {
-            if self.player.wants_redraw() {
-                self.player
-                    .render_software(SURFACE_SIDE, SURFACE_SIDE, &mut self.pixels)
-                    .unwrap();
-                drawn += 1;
+fn drawn_edges(pixels: &[u8]) -> Option<((usize, usize), (usize, usize))> {
+    let mut rows: Option<(usize, usize)> = None;
+    let mut columns: Option<(usize, usize)> = None;
+    for row in 0..SURFACE_SIDE {
+        for column in 0..SURFACE_SIDE {
+            let at = (row * SURFACE_SIDE + column) * BYTES_PER_PIXEL;
+            if pixels[at..at + 3].iter().all(|value| *value <= DRAWN_ON) {
+                continue;
             }
-            std::thread::sleep(POLL_INTERVAL);
+            rows = Some(match rows {
+                None => (row, row),
+                Some((first, _)) => (first, row),
+            });
+            columns = Some(match columns {
+                None => (column, column),
+                Some((first, last)) => (first.min(column), last.max(column)),
+            });
         }
-        assert_eq!(drawn, count, "libmpv offered fewer frames than {count}");
     }
-
-    /// Draw the overlays for a picture of the clip's size, placed on `osd`, and
-    /// hand back the first and last row and column that came out lit.
-    fn drawn_edges(
-        &mut self,
-        overlays: &PreviewOverlays,
-        osd: Option<OsdRectangle>,
-    ) -> ((usize, usize), (usize, usize)) {
-        let source = SourceSize::new(f64::from(CLIP_WIDTH), f64::from(CLIP_HEIGHT));
-        let drawing = overlay_drawing(overlays, source, osd).expect("something to draw");
-        self.player
-            .set_osd_overlay(
-                QC_OVERLAY_ID,
-                Some(OsdAssOverlay {
-                    events: &drawing.events,
-                    play_res_x: drawing.play_res_x,
-                    play_res_y: drawing.play_res_y,
-                }),
-            )
-            .unwrap();
-        self.render_frames(3);
-
-        let mut rows: Option<(usize, usize)> = None;
-        let mut columns: Option<(usize, usize)> = None;
-        for row in 0..SURFACE_SIDE {
-            for column in 0..SURFACE_SIDE {
-                let at = (row * SURFACE_SIDE + column) * BYTES_PER_PIXEL;
-                if self.pixels[at..at + 3]
-                    .iter()
-                    .all(|value| *value <= DRAWN_ON)
-                {
-                    continue;
-                }
-                rows = Some(match rows {
-                    None => (row, row),
-                    Some((first, _)) => (first, row),
-                });
-                columns = Some(match columns {
-                    None => (column, column),
-                    Some((first, last)) => (first.min(column), last.max(column)),
-                });
-            }
-        }
-        (rows.expect("no row was drawn on"), columns.unwrap())
-    }
+    Some((rows?, columns?))
 }
 
 /// The outline of the whole picture, which is the safe area at its widest, so the
@@ -154,27 +88,26 @@ fn the_drawing_lands_on_the_picture_rather_than_the_whole_surface() {
     let directory = tempfile::tempdir().unwrap();
     let clip = directory.path().join("black.mp4");
     write_solid_clip(&clip, "black");
-    let mut surface = Surface::playing(&clip);
-    surface.render_frames(3);
+    let player = Player::new_on_g2g().unwrap();
+    player.load_source(&clip.to_string_lossy(), None).unwrap();
+    let state = overlay_state(picture_outline());
 
-    let osd = read_osd_rectangle(&surface.player).expect("mpv reports where it drew the picture");
-    assert!(
-        osd.margin_top > 0.0 || osd.margin_left > 0.0,
-        "mpv left no bars around the picture, so this proves nothing"
-    );
+    let mut pixels = vec![0u8; SURFACE_SIDE * SURFACE_SIDE * BYTES_PER_PIXEL];
+    let mut edges = None;
+    wait_until("the outline was drawn", || {
+        poll_metadata(&player, &state).unwrap();
+        player
+            .render_software(SURFACE_SIDE, SURFACE_SIDE, &mut pixels)
+            .unwrap();
+        edges = drawn_edges(&pixels);
+        edges.is_some()
+    });
+    let (rows, columns) = edges.unwrap();
 
-    let (rows, columns) = surface.drawn_edges(&picture_outline(), Some(osd));
-    close_enough(rows.0, osd.margin_top, "the top of the outline");
-    close_enough(rows.1, osd.height - osd.margin_bottom - 1.0, "the bottom");
-    close_enough(columns.0, osd.margin_left, "the left");
-    close_enough(columns.1, osd.width - osd.margin_right - 1.0, "the right");
-
-    // and the same drawing with nothing said about where the picture is, which is
-    // what the placement is there to stop: mpv stretches it over the bars too
-    let (rows, columns) = surface.drawn_edges(&picture_outline(), None);
-    assert_eq!(
-        (rows, columns),
-        ((0, SURFACE_SIDE - 1), (0, SURFACE_SIDE - 1)),
-        "the unplaced drawing did not cover the whole surface"
-    );
+    let picture_height = SURFACE_SIDE as f64 * f64::from(CLIP_HEIGHT) / f64::from(CLIP_WIDTH);
+    let bar_height = (SURFACE_SIDE as f64 - picture_height) / 2.0;
+    close_enough(rows.0, bar_height, "the top of the outline");
+    close_enough(rows.1, bar_height + picture_height - 1.0, "the bottom");
+    close_enough(columns.0, 0.0, "the left");
+    close_enough(columns.1, SURFACE_SIDE as f64 - 1.0, "the right");
 }
