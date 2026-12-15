@@ -118,9 +118,9 @@ jobs:
           echo "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin" >> $env:GITHUB_PATH
 
       - name: Setup FFmpeg
-        uses: PostPerfection/ffmpeg-mpv-builds@v2.0.0
+        uses: PostPerfection/ffmpeg-mpv-builds@v3.0.0
         with:
-          release: v2.0.0
+          release: v3.0.0
 
       - name: Install ffmpeg (Linux)
         if: runner.os == 'Linux'

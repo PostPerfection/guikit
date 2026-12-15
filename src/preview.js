@@ -322,8 +322,8 @@ export function previewTakesPictureFilters(path) {
 }
 
 /// Render a subtitle file over playback as the bottom track, or null to drop it.
-/// Only what libass reads natively: SRT, ASS or SSA and WebVTT, so a wizard
-/// converts its subtitle XML to SRT first. The clip has to be loaded already.
+/// g2g-player reads SRT, ASS or SSA and WebVTT, so a wizard converts its
+/// subtitle XML to SRT first. The clip has to be loaded already.
 export function setPreviewSubtitleFile(filePath) {
   setTrackFile('subtitle', filePath);
 }
