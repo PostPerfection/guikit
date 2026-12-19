@@ -43,6 +43,12 @@ const PANEL_MARKUP = `
           <option value="native">Native</option>
         </select>
       </label>
+      <label title="A constant height scope screen shows a centred 2.39:1 band of the output">Screen
+        <select id="player-control-screen">
+          <option value="output">Whole output</option>
+          <option value="scope">Scope band</option>
+        </select>
+      </label>
     </div>
     <div class="preview-controls">
       <span class="preview-controls-label">Display</span>
@@ -142,6 +148,7 @@ function panelFields() {
     maskLeft: element('player-control-mask-left'),
     maskRight: element('player-control-mask-right'),
     scaling: element('player-control-scaling'),
+    screen: element('player-control-screen'),
     profileGroup: element('player-control-profile-group'),
     profile: element('player-control-profile'),
     profileReason: element('player-control-profile-reason'),
@@ -198,6 +205,7 @@ function fillFields(fields, controls) {
   fields.maskLeft.value = playerPicture.masksPercent.left;
   fields.maskRight.value = playerPicture.masksPercent.right;
   fields.scaling.value = playerPicture.scaling;
+  fields.screen.value = playerPicture.screen;
   showProfile(fields, playerDisplayProfile);
   fields.stereo.value = playerStereo;
   fields.soundLayout.value = playerSound.layout;
@@ -218,6 +226,7 @@ function controlsFromFields(fields) {
     maskLeft: fields.maskLeft.value,
     maskRight: fields.maskRight.value,
     scaling: fields.scaling.value,
+    screen: fields.screen.value,
     soundDevice: fields.soundDevice.value,
     soundLayout: fields.soundLayout.value,
     soundDelayMilliseconds: fields.soundDelayMilliseconds.value,

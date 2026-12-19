@@ -22,6 +22,7 @@ const FIELDS = {
   maskLeft: '2.5',
   maskRight: '0',
   scaling: 'fill',
+  screen: 'scope',
   soundDevice: '',
   soundLayout: 'fivePointOne',
   soundDelayMilliseconds: '-40.4',
@@ -36,7 +37,12 @@ const FIELDS = {
 test('a preferences file without the controls gives the player defaults, and stored ones are kept', () => {
   const defaults = playerControlsFromPreferences({ gpu: true });
   assert.deepEqual(defaults, {
-    playerPicture: { brightness: 1, masksPercent: { top: 0, bottom: 0, left: 0, right: 0 }, scaling: 'fit' },
+    playerPicture: {
+      brightness: 1,
+      masksPercent: { top: 0, bottom: 0, left: 0, right: 0 },
+      scaling: 'fit',
+      screen: 'output',
+    },
     playerSound: { device: null, layout: 'stereo', delayMilliseconds: 0 },
     playerSubtitles: { offsetPercent: 0, colour: null },
     playerDisplayProfile: null,
@@ -50,9 +56,20 @@ test('a preferences file without the controls gives the player defaults, and sto
   assert.equal(stored.gpu, undefined, 'only the controls are taken');
 });
 
+test('a stored control missing a newer field gets the default for that field', () => {
+  const masksPercent = { top: 5, bottom: 0, left: 0, right: 0 };
+  const stored = playerControlsFromPreferences({ playerPicture: { brightness: 2, masksPercent, scaling: 'fill' } });
+  assert.deepEqual(stored.playerPicture, { brightness: 2, masksPercent, scaling: 'fill', screen: 'output' });
+});
+
 test('the fields read as the controls the commands take', () => {
   assert.deepEqual(playerControlsFromFields(FIELDS), {
-    playerPicture: { brightness: 1.25, masksPercent: { top: 10, bottom: 0, left: 2.5, right: 0 }, scaling: 'fill' },
+    playerPicture: {
+      brightness: 1.25,
+      masksPercent: { top: 10, bottom: 0, left: 2.5, right: 0 },
+      scaling: 'fill',
+      screen: 'scope',
+    },
     playerSound: { device: null, layout: 'fivePointOne', delayMilliseconds: -40 },
     playerSubtitles: { offsetPercent: 8, colour: null },
     playerDisplayProfile: null,

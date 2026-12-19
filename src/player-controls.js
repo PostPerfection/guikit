@@ -9,6 +9,7 @@ const DEFAULT_PLAYER_CONTROLS = {
     brightness: 1,
     masksPercent: { top: 0, bottom: 0, left: 0, right: 0 },
     scaling: 'fit',
+    screen: 'output',
   },
   playerSound: { device: null, layout: 'stereo', delayMilliseconds: 0 },
   playerSubtitles: { offsetPercent: 0, colour: null },
@@ -32,10 +33,15 @@ const NOT_APPLICABLE_BY_KIND = {
   imf: { panel: null, displayProfile: IMF_PROFILE_REASON, stereo: IMF_STEREO_REASON },
 };
 
-// the controls an app keeps in its preferences, with the defaults for any it has not stored
+// the controls an app keeps in its preferences, with the defaults for any control or field it has not stored
 export function playerControlsFromPreferences(preferences) {
   return Object.fromEntries(
-    PLAYER_CONTROL_KEYS.map((key) => [key, preferences[key] ?? DEFAULT_PLAYER_CONTROLS[key]]),
+    PLAYER_CONTROL_KEYS.map((key) => {
+      const fallback = DEFAULT_PLAYER_CONTROLS[key];
+      const stored = preferences[key] ?? fallback;
+      const hasFields = typeof fallback === 'object' && fallback !== null;
+      return [key, hasFields ? { ...fallback, ...stored } : stored];
+    }),
   );
 }
 
@@ -46,6 +52,7 @@ export function playerControlsFromFields({
   maskLeft,
   maskRight,
   scaling,
+  screen,
   soundDevice,
   soundLayout,
   soundDelayMilliseconds,
@@ -66,6 +73,7 @@ export function playerControlsFromFields({
         right: Number(maskRight),
       },
       scaling,
+      screen,
     },
     playerSound: {
       device: soundDevice || null,

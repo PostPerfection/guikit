@@ -1,6 +1,6 @@
 use postkit::grok_player::{
     sound_output_device_names, GrokPlayer, PictureMasks, PictureScaling, PresentationSettings,
-    SoundOutputLayout, SoundSource, StereoOutput, SubtitlePresentation,
+    ScreenShape, SoundOutputLayout, SoundSource, StereoOutput, SubtitlePresentation,
 };
 use postkit::preview::resolve_picture;
 use postkit::subtitle_formats::Rgba;
@@ -21,6 +21,7 @@ pub struct PictureControls {
     pub brightness: f32,
     pub masks_percent: MaskPercents,
     pub scaling: Scaling,
+    pub screen: ScreenShape,
 }
 
 impl Default for PictureControls {
@@ -29,6 +30,7 @@ impl Default for PictureControls {
             brightness: PresentationSettings::default().brightness,
             masks_percent: MaskPercents::default(),
             scaling: Scaling::default(),
+            screen: ScreenShape::default(),
         }
     }
 }
@@ -155,6 +157,7 @@ impl PictureControls {
                 Scaling::Fill => PictureScaling::Fill,
                 Scaling::Native => PictureScaling::Native,
             },
+            screen: self.screen,
         }
     }
 }
@@ -355,6 +358,7 @@ mod tests {
                 right: 100.0,
             },
             scaling: Scaling::Fill,
+            screen: ScreenShape::Scope,
         };
 
         assert_eq!(
@@ -368,6 +372,7 @@ mod tests {
                     right: 1.0,
                 },
                 scaling: PictureScaling::Fill,
+                screen: ScreenShape::Scope,
             }
         );
     }
@@ -383,7 +388,7 @@ mod tests {
     #[test]
     fn the_page_names_read_as_the_controls() {
         let picture: PictureControls = serde_json::from_str(
-            r#"{"brightness": 2, "masksPercent": {"top": 5}, "scaling": "native"}"#,
+            r#"{"brightness": 2, "masksPercent": {"top": 5}, "scaling": "native", "screen": "scope"}"#,
         )
         .unwrap();
         let sound: SoundControls = serde_json::from_str(
@@ -395,6 +400,7 @@ mod tests {
         assert_eq!(picture.masks_percent.top, 5.0);
         assert_eq!(picture.masks_percent.bottom, 0.0);
         assert_eq!(picture.scaling, Scaling::Native);
+        assert_eq!(picture.screen, ScreenShape::Scope);
         assert_eq!(sound.device.as_deref(), Some("HDMI"));
         assert_eq!(
             sound.layout.output_layout(),
