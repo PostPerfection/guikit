@@ -22,15 +22,14 @@ pub fn create_main_window(app: &tauri::App, window: &MainWindow) -> tauri::Resul
     create_window(app, window, webview, true)
 }
 
-// starts hidden, its page sits over the video of create_player_under_page
+// starts hidden, its page sits over the video of create_player
 #[cfg(target_os = "linux")]
 pub fn create_player_window(
     app: &tauri::App,
     window: &MainWindow,
     page: &str,
 ) -> tauri::Result<()> {
-    let webview = webview_builder(window, page).transparent(true);
-    create_window(app, window, webview, false)
+    create_window(app, window, webview_builder(window, page), false)
 }
 
 #[cfg(target_os = "linux")]

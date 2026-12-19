@@ -861,6 +861,46 @@ body.preview-fullscreen-hud-hidden * {
   cursor: none;
 }
 
+/* Linux and macOS draw the video under the page, the shadow paints the page background around the box preview.js sets. */
+html.preview-surface-shown body {
+  --preview-surround: var(--bg);
+  background: transparent;
+}
+
+html.preview-surface-shown body:has(.preview-panel.preview-fullscreen) {
+  --preview-surround: #000;
+}
+
+html.preview-surface-shown body::before {
+  content: "";
+  position: fixed;
+  left: var(--preview-shown-left);
+  top: var(--preview-shown-top);
+  width: var(--preview-shown-width);
+  height: var(--preview-shown-height);
+  z-index: -1;
+  box-shadow: 0 0 0 100vmax var(--preview-surround);
+  pointer-events: none;
+}
+
+html.preview-surface-shown .preview-surface,
+html.preview-surface-shown .preview-panel,
+html.preview-surface-shown body.preview-fullscreen-hud-hidden .preview-panel.preview-fullscreen,
+html.preview-surface-shown .main-area:has(> .preview-panel.preview-fullscreen) {
+  background: transparent;
+}
+
+/* zero specificity, so a part with a background of its own keeps it */
+:where(html.preview-surface-shown .preview-panel > :not(.preview-surface)) {
+  background: var(--surface-alt);
+}
+
+/* with the main area see-through in full screen, the rest of the app shows over the picture */
+html.preview-surface-shown body:has(.preview-panel.preview-fullscreen)
+  :not(:has(.preview-panel.preview-fullscreen), .main-area, .main-area *) {
+  visibility: hidden;
+}
+
 /* Playlist: the queued packages, which playlist.js renders into a container the
    app supplies. */
 .playlist {

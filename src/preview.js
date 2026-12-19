@@ -454,6 +454,8 @@ function ancestorClippingBoxes(element) {
   return boxes;
 }
 
+const SURFACE_SHOWN_CLASS = 'preview-surface-shown';
+
 function reportSurfacePlacement(surface, isSurfaceShown) {
   let sentPlacement = null;
   const sendPlacement = (onlyIfChanged) => {
@@ -470,6 +472,13 @@ function reportSurfacePlacement(surface, isSurfaceShown) {
     const unchanged = sentPlacement !== null && JSON.stringify(placement) === JSON.stringify(sentPlacement);
     if (onlyIfChanged && unchanged) return;
     sentPlacement = placement;
+    // base.css clears the page over this box while the class is set, linux and macos draw the video under the page
+    const root = document.documentElement;
+    root.classList.toggle(SURFACE_SHOWN_CLASS, placement.visible);
+    root.style.setProperty('--preview-shown-left', `${clip.x}px`);
+    root.style.setProperty('--preview-shown-top', `${clip.y}px`);
+    root.style.setProperty('--preview-shown-width', `${clip.width}px`);
+    root.style.setProperty('--preview-shown-height', `${clip.height}px`);
     invoke('preview_set_surface', placement).catch(() => {});
   };
   const report = () => sendPlacement(false);

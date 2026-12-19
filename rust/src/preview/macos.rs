@@ -24,7 +24,7 @@ use objc2_app_kit::{
     NSOpenGLContext, NSOpenGLContextParameter, NSOpenGLPFAAccelerated, NSOpenGLPFAAlphaSize,
     NSOpenGLPFAColorFloat, NSOpenGLPFAColorSize, NSOpenGLPFADoubleBuffer, NSOpenGLPFAOpenGLProfile,
     NSOpenGLPixelFormat, NSOpenGLPixelFormatAttribute, NSOpenGLProfileVersion3_2Core, NSOpenGLView,
-    NSView,
+    NSView, NSWindowOrderingMode,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::kCAContentsFormatRGBA16Float;
@@ -132,40 +132,8 @@ define_class!(
             }
             context.flushBuffer();
         }
-
-        // SAFETY: The signature matches NSView's hitTest:.
-        #[unsafe(method_id(hitTest:))]
-        fn hit_test(&self, _point: NSPoint) -> Option<Retained<NSView>> {
-            // nil hands the pointer moves over the picture to the webview beneath
-            None
-        }
     }
 );
-
-define_class!(
-    // SAFETY:
-    // - NSView asks nothing of a subclass beyond calling a designated
-    //   initializer, which `PreviewClipView::new` does.
-    // - PreviewClipView does not implement Drop.
-    #[unsafe(super(NSView))]
-    struct PreviewClipView;
-
-    impl PreviewClipView {
-        // SAFETY: The signature matches NSView's hitTest:.
-        #[unsafe(method_id(hitTest:))]
-        fn hit_test(&self, _point: NSPoint) -> Option<Retained<NSView>> {
-            None
-        }
-    }
-);
-
-impl PreviewClipView {
-    fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(());
-        // SAFETY: initWithFrame: is NSView's designated initializer.
-        unsafe { msg_send![super(this), initWithFrame: HIDDEN_SURFACE] }
-    }
-}
 
 impl PreviewView {
     fn new(
@@ -190,7 +158,7 @@ impl PreviewView {
 /// closures below, all of which run on the main thread.
 struct PreviewSurface {
     container: *mut NSView,
-    clip_view: *mut PreviewClipView,
+    clip_view: *mut NSView,
     gl_view: *mut PreviewView,
     context: *mut NSOpenGLContext,
 }
@@ -238,7 +206,7 @@ impl EmbeddedPreview {
     }
 }
 
-/// Put a GL view over the window's webview and hand back the player driving it.
+/// Put a GL view under the window's webview and hand back the player driving it.
 /// Everything here touches AppKit, so it must run on the main thread.
 pub fn attach(window: &tauri::Window) -> Result<EmbeddedPreview, String> {
     let mtm = MainThreadMarker::new().ok_or("the preview must be attached on the main thread")?;
@@ -259,14 +227,13 @@ pub fn attach(window: &tauri::Window) -> Result<EmbeddedPreview, String> {
     let gl_view = PreviewView::new(mtm, &pixel_format, &player, deep_colour)
         .ok_or("the OpenGL view could not be created")?;
     gl_view.setWantsBestResolutionOpenGLSurface(true);
-    let clip_view = PreviewClipView::new(mtm);
+    let clip_view = NSView::initWithFrame(NSView::alloc(mtm), HIDDEN_SURFACE);
     // NSView only has clipsToBounds from macOS 14, a layer clips on every version
     clip_view.setWantsLayer(true);
     if let Some(layer) = clip_view.layer() {
         layer.setMasksToBounds(true);
     }
-    // Last subview is topmost, which is what puts the video over the webview.
-    container.addSubview(&clip_view);
+    container.addSubview_positioned_relativeTo(&clip_view, NSWindowOrderingMode::Below, None);
     clip_view.addSubview(&gl_view);
     if deep_colour {
         // Core Animation keeps 8 bit layer contents unless told otherwise

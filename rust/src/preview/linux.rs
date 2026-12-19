@@ -81,27 +81,9 @@ impl EmbeddedPreview {
     }
 }
 
-#[derive(Clone, Copy)]
-enum VideoStacking {
-    OverPage,
-    // the page needs a transparent webview to show the video
-    UnderPage,
-}
-
-/// Put a GL area over the window's webview and hand back the player driving it.
+/// Put a GL area under the window's webview and hand back the player driving it.
 /// Everything here touches GTK, so it must run on the main thread.
 pub fn attach(window: &tauri::Window) -> Result<EmbeddedPreview, String> {
-    attach_stacked(window, VideoStacking::OverPage)
-}
-
-pub fn attach_under_page(window: &tauri::Window) -> Result<EmbeddedPreview, String> {
-    attach_stacked(window, VideoStacking::UnderPage)
-}
-
-fn attach_stacked(
-    window: &tauri::Window,
-    stacking: VideoStacking,
-) -> Result<EmbeddedPreview, String> {
     let gtk_window = window.gtk_window().map_err(|e| e.to_string())?;
     let webview_box = window.default_vbox().map_err(|e| e.to_string())?;
 
@@ -130,20 +112,6 @@ fn attach_stacked(
         let events = events.clone();
         move |area| bind_render_context(area, &player, &events)
     });
-    if matches!(stacking, VideoStacking::OverPage) {
-        // the area realizes an input-only gdk window that takes the pointer, the page needs it
-        gl_area.connect_realize(|area| {
-            let Some(parent) = area.window() else {
-                return;
-            };
-            for window in parent.children() {
-                if window.is_input_only() {
-                    window.set_pass_through(true);
-                }
-            }
-        });
-    }
-
     gl_area.connect_render({
         let player = Arc::clone(&player);
         let pacing = Rc::clone(&pacing);
@@ -167,7 +135,7 @@ fn attach_stacked(
     // runs, leaving every draw without a render context.
     let overlay = gtk::Overlay::new();
     gtk_window.remove(&webview_box);
-    stack_video(&overlay, &webview_box, &video_layer, stacking);
+    stack_video(&overlay, &webview_box, &video_layer);
     gtk_window.add(&overlay);
     overlay.show_all();
     if gl_area.is_realized() {
@@ -190,32 +158,12 @@ fn attach_stacked(
     })
 }
 
-fn stack_video(
-    overlay: &gtk::Overlay,
-    webview_box: &gtk::Box,
-    video_layer: &gtk::Layout,
-    stacking: VideoStacking,
-) {
-    match stacking {
-        VideoStacking::OverPage => {
-            overlay.add(webview_box);
-            overlay.add_overlay(video_layer);
-            // the page still needs the pointer moves over the picture
-            overlay.set_overlay_pass_through(video_layer, true);
-            video_layer.connect_realize(|layer| {
-                for window in [layer.window(), layer.bin_window()].into_iter().flatten() {
-                    window.set_pass_through(true);
-                }
-            });
-        }
-        VideoStacking::UnderPage => {
-            // as the overlay's main child the layer's size request would be the window's minimum size
-            let backdrop = gtk::Layout::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
-            backdrop.put(video_layer, 0, 0);
-            overlay.add(&backdrop);
-            overlay.add_overlay(webview_box);
-        }
-    }
+fn stack_video(overlay: &gtk::Overlay, webview_box: &gtk::Box, video_layer: &gtk::Layout) {
+    // as the overlay's main child the layer's size request would be the window's minimum size
+    let backdrop = gtk::Layout::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+    backdrop.put(video_layer, 0, 0);
+    overlay.add(&backdrop);
+    overlay.add_overlay(webview_box);
 }
 
 /// Hand the players the GL area's context. Reached from the realize signal and, when
@@ -423,7 +371,6 @@ mod tests {
             &overlay,
             &gtk::Box::new(gtk::Orientation::Vertical, 0),
             &video_layer,
-            VideoStacking::UnderPage,
         );
         overlay.show_all();
 

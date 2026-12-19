@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import test from 'node:test';
 
+import { fakePageRoot } from './page-root-stub.mjs';
+
+const pageRoot = fakePageRoot();
+
 register('./tauri-core-hooks.mjs', import.meta.url);
 
 const bridge = await import('./tauri-core-stub.mjs');
@@ -77,6 +81,7 @@ const elements = new Map([
   ['preview-fullscreen', fullscreenButton],
 ]);
 globalThis.document = {
+  documentElement: pageRoot,
   body: fakeElement('body'),
   getElementById: (id) => elements.get(id) ?? null,
   addEventListener() {},

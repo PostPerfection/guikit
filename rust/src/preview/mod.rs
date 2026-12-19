@@ -72,7 +72,7 @@ const TIMELINE_GROK_STRETCHES_DIRECTORY: &str = "timeline-stretches-grok";
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{attach, attach_under_page, EmbeddedPreview};
+pub use linux::{attach, EmbeddedPreview};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -142,26 +142,24 @@ impl PreviewPlayer {
 /// Put the video surface on the app's window. Failure leaves the app running
 /// with playback disabled, so it never stops the app from starting.
 pub fn create_player(app: &tauri::App, window_label: &str) -> PreviewPlayer {
-    create_player_with(app, window_label, attach)
-}
-
-// for a window whose page draws over the video, made by create_player_window
-#[cfg(target_os = "linux")]
-pub fn create_player_under_page(app: &tauri::App, window_label: &str) -> PreviewPlayer {
-    create_player_with(app, window_label, attach_under_page)
-}
-
-fn create_player_with(
-    app: &tauri::App,
-    window_label: &str,
-    attach: fn(&tauri::Window) -> Result<EmbeddedPreview, String>,
-) -> PreviewPlayer {
     let Some(window) = app.get_window(window_label) else {
         return PreviewPlayer::new(PreviewSurface::Unavailable(format!(
             "no window labelled {window_label}"
         )));
     };
-    match attach(&window) {
+    // linux and macos put the video under the webview, so the page's menus and dialogs draw over it
+    #[cfg(not(target_os = "windows"))]
+    let attached = window
+        .webviews()
+        .iter()
+        .try_for_each(|webview| {
+            webview.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)))
+        })
+        .map_err(|e| e.to_string())
+        .and_then(|()| attach(&window));
+    #[cfg(target_os = "windows")]
+    let attached = attach(&window);
+    match attached {
         Ok(preview) => PreviewPlayer::new(PreviewSurface::Embedded(preview)),
         Err(error) => {
             eprintln!("[preview] embedded playback unavailable: {error}");

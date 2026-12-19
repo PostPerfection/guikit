@@ -45,12 +45,17 @@ libraries from a PostPerfection/ffmpeg-mpv-builds release at build time, with
 `PKG_CONFIG_PATH` (Linux, macOS) or `FFMPEG_DIR` (Windows) pointing at them. When `attach` fails the app still starts, with
 `preview_is_embedded` reporting false so the page hides the preview.
 
+On Linux and macOS `create_player` makes the window's webview transparent and
+puts the video under it, so the page's menus and dialogs draw over the picture.
+While the picture shows, `preview.js` sets `preview-surface-shown` on the page
+root and `base.css` leaves the picture's box unpainted. On Windows the video
+sits over the webview, and an in-page dialog calls `coverPreviewSurface()` to
+take the picture off the screen while it is open.
+
 An app that plays in a window of its own creates that window at setup with
 `guikit::startup::create_player_window(app, &window, "player.html")`, which
-starts hidden with a transparent webview, and manages
-`guikit::preview::create_player_under_page(app, label)` for it, which puts the
-video under the page instead of over it (Linux only). The page in that window
-keeps its body transparent, calls `initFullPageSurface()` from `preview.js` so
+starts hidden, and manages `guikit::preview::create_player(app, label)` for it.
+The page in that window keeps its body transparent, calls `initFullPageSurface()` from `preview.js` so
 the video fills it, and `initLiveTransport()` to wire the transport ids in its
 own markup with every control enabled, since the window only shows while
 something plays. The main page calls `initPreview()` with no `#preview-panel`

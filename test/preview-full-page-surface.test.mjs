@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import test from 'node:test';
 
+import { fakePageRoot } from './page-root-stub.mjs';
+
+const pageRoot = fakePageRoot();
+
 register('./tauri-core-hooks.mjs', import.meta.url);
 
 const bridge = await import('./tauri-core-stub.mjs');
@@ -32,6 +36,7 @@ const elements = new Map([
 
 const watchers = {};
 globalThis.document = {
+  documentElement: pageRoot,
   getElementById: (id) => elements.get(id) ?? null,
   addEventListener(name, handler) {
     watchers[name] = handler;
