@@ -292,7 +292,7 @@ fn codestreams_of(plane: &[i32], count: usize) -> Vec<Vec<u8>> {
         irreversible: false,
         compression_ratio: 1.0,
         mct: false,
-        apply_xyz_transform: false,
+        xyz_source_gamma: None,
         profile: CINEMA_2K_PROFILE,
         num_resolutions: RESOLUTIONS,
         ..CompressParams::default()
