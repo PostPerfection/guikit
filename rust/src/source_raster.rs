@@ -10,8 +10,11 @@ pub struct PictureRaster {
 
 #[tauri::command(async)]
 pub fn picture_source_raster(picture: String) -> Result<PictureRaster, String> {
-    let (width, height) = postkit::encode::source_raster(Path::new(&picture))?;
-    Ok(PictureRaster { width, height })
+    let raster = postkit::encode::source_raster(Path::new(&picture))?;
+    Ok(PictureRaster {
+        width: raster.width,
+        height: raster.height,
+    })
 }
 
 #[cfg(test)]

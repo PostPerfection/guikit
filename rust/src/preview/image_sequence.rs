@@ -91,9 +91,7 @@ pub(super) fn direct_dpx_frames(
         } else {
             &clip.picture_processing
         };
-        if raster.is_some_and(|raster| raster != size)
-            || !processing.plan(size.0, size.1)?.is_identity()
-        {
+        if raster.is_some_and(|raster| raster != size) || !processing.plan(size)?.is_identity() {
             return Ok(None);
         }
         raster = Some(size);

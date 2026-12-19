@@ -146,7 +146,7 @@ test("ffprobe's video stream gives the size, rate and frame count", () => {
   const probe = {
     streams: [
       { codec_type: 'audio', duration: '9.0' },
-      { codec_type: 'video', width: 1920, height: 1080, r_frame_rate: '24000/1001', duration: '4.004', bit_rate: '8000' },
+      { codec_type: 'video', width: 1920, height: 1080, sample_aspect_ratio: '4:3', r_frame_rate: '24000/1001', duration: '4.004', bit_rate: '8000' },
     ],
     format: { duration: '4.1' },
   };
@@ -154,6 +154,7 @@ test("ffprobe's video stream gives the size, rate and frame count", () => {
   const info = ffprobeVideoInfo(probe);
 
   assert.equal(info.width, 1920);
+  assert.equal(info.pixelAspect, '4:3');
   assert.equal(info.fps, '24000/1001');
   assert.equal(info.frames, 96);
   assert.equal(info.duration, 4.1);

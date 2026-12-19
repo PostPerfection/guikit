@@ -185,6 +185,7 @@ export function ffprobeVideoInfo(probe) {
   return {
     width: stream.width,
     height: stream.height,
+    pixelAspect: stream.sample_aspect_ratio ?? null,
     fps: stream.r_frame_rate,
     duration: parseFloat(probe.format?.duration || stream.duration || '0'),
     frames: sourceFrameCount(parseFloat(stream.duration ?? probe.format?.duration), stream.r_frame_rate),
