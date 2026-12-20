@@ -746,6 +746,8 @@ function startScrubberPolling() {
     if (isSeeking) return;
     try {
       const resp = await invoke('preview_get_metadata');
+      // polls sent before the pointer went down return the position before the seek
+      if (isSeeking) return;
       const meta = JSON.parse(resp);
       lastPollError = '';
       updateHud(meta);
