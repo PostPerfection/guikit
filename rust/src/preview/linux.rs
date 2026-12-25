@@ -87,7 +87,6 @@ pub fn attach(window: &tauri::Window) -> Result<EmbeddedPreview, String> {
     let gtk_window = window.gtk_window().map_err(|e| e.to_string())?;
     let webview_box = window.default_vbox().map_err(|e| e.to_string())?;
 
-    let player = Arc::new(Player::default());
     let gl_area = gtk::GLArea::new();
     gl_area.set_has_depth_buffer(false);
     gl_area.set_has_stencil_buffer(false);
@@ -104,14 +103,36 @@ pub fn attach(window: &tauri::Window) -> Result<EmbeddedPreview, String> {
     video_layer.put(&gl_area, 0, 0);
     apply_rect(&video_layer, &gl_area, SurfaceRect::default());
 
-    let (events, incoming) = async_channel::unbounded::<SurfaceEvent>();
-    let pacing = Rc::new(RenderPacing::default());
+    let overlay = gtk::Overlay::new();
+    gtk_window.remove(&webview_box);
+    stack_video(&overlay, &webview_box, &video_layer);
+    gtk_window.add(&overlay);
+    overlay.show_all();
+    // the area has no GL context before it is realized
+    gl_area.realize();
+    gl_area.make_current();
+    if let Some(error) = gl_area.error() {
+        return Err(format!("GL area failed to realize: {error}"));
+    }
 
-    gl_area.connect_realize({
-        let player = Arc::clone(&player);
+    // SAFETY: the area's context was made current above
+    let player = Arc::new(unsafe { Player::with_gl_decode(resolve_gl_symbol, ptr::null_mut()) });
+    player.init_opengl(resolve_gl_symbol, ptr::null_mut(), DEEP_COLOUR)?;
+    eprintln!(
+        "[preview] GL renderer: {} ({})",
+        gl_string(GL_RENDERER),
+        gl_string(GL_VERSION)
+    );
+
+    let (events, incoming) = async_channel::unbounded::<SurfaceEvent>();
+    player.set_update_callback({
         let events = events.clone();
-        move |area| bind_render_context(area, &player, &events)
+        move || {
+            let _ = events.try_send(SurfaceEvent::Redraw);
+        }
     });
+
+    let pacing = Rc::new(RenderPacing::default());
     gl_area.connect_render({
         let player = Arc::clone(&player);
         let pacing = Rc::clone(&pacing);
@@ -129,18 +150,6 @@ pub fn attach(window: &tauri::Window) -> Result<EmbeddedPreview, String> {
             glib::Propagation::Stop
         }
     });
-
-    // Signals first: adding the area to a window that is already on screen
-    // realizes it right away, and a realize handler connected after that never
-    // runs, leaving every draw without a render context.
-    let overlay = gtk::Overlay::new();
-    gtk_window.remove(&webview_box);
-    stack_video(&overlay, &webview_box, &video_layer);
-    gtk_window.add(&overlay);
-    overlay.show_all();
-    if gl_area.is_realized() {
-        bind_render_context(&gl_area, &player, &events);
-    }
 
     spawn_event_pump(
         incoming,
@@ -164,37 +173,6 @@ fn stack_video(overlay: &gtk::Overlay, webview_box: &gtk::Box, video_layer: &gtk
     backdrop.put(video_layer, 0, 0);
     overlay.add(&backdrop);
     overlay.add_overlay(webview_box);
-}
-
-/// Hand the players the GL area's context. Reached from the realize signal and, when
-/// the window is already on screen, directly from `attach`, so it has to
-/// tolerate being called twice.
-fn bind_render_context(
-    gl_area: &gtk::GLArea,
-    player: &Arc<Player>,
-    events: &async_channel::Sender<SurfaceEvent>,
-) {
-    if player.is_initialized() {
-        return;
-    }
-    gl_area.make_current();
-    if let Some(error) = gl_area.error() {
-        eprintln!("[preview] GL area failed to realize: {error}");
-        return;
-    }
-    if let Err(error) = player.init_opengl(resolve_gl_symbol, ptr::null_mut(), DEEP_COLOUR) {
-        eprintln!("[preview] OpenGL init failed: {error}");
-        return;
-    }
-    let events = events.clone();
-    player.set_update_callback(move || {
-        let _ = events.try_send(SurfaceEvent::Redraw);
-    });
-    eprintln!(
-        "[preview] GL renderer: {} ({})",
-        gl_string(GL_RENDERER),
-        gl_string(GL_VERSION)
-    );
 }
 
 fn apply_rect(video_layer: &gtk::Layout, gl_area: &gtk::GLArea, rect: SurfaceRect) {

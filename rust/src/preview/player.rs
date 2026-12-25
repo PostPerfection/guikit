@@ -1,6 +1,5 @@
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use postkit::content_keys::ContentKeys;
@@ -42,21 +41,32 @@ pub struct Player {
     grok: GrokPlayer,
     g2g: G2gPlayer,
     backend: Mutex<Backend>,
-    render_initialized: AtomicBool,
 }
 
 impl Default for Player {
     fn default() -> Self {
-        Player {
-            grok: GrokPlayer::new(),
-            g2g: G2gPlayer::new(),
-            backend: Mutex::new(Backend::G2g),
-            render_initialized: AtomicBool::new(false),
-        }
+        Self::with_g2g(G2gPlayer::new())
     }
 }
 
 impl Player {
+    #[cfg(target_os = "linux")]
+    pub(super) unsafe fn with_gl_decode(
+        get_proc_address: GetProcAddressFn,
+        get_proc_address_ctx: *mut c_void,
+    ) -> Self {
+        // SAFETY: the caller made the GL context current
+        Self::with_g2g(unsafe { G2gPlayer::with_gl_decode(get_proc_address, get_proc_address_ctx) })
+    }
+
+    fn with_g2g(g2g: G2gPlayer) -> Self {
+        Player {
+            grok: GrokPlayer::new(),
+            g2g,
+            backend: Mutex::new(Backend::G2g),
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn new_silent_software() -> Result<Self, String> {
         let player = Self::default();
@@ -80,10 +90,6 @@ impl Player {
 
     // ─── render backends ───────────────────────────────────────────────────
 
-    pub fn is_initialized(&self) -> bool {
-        self.render_initialized.load(Ordering::SeqCst)
-    }
-
     // deep_colour is the host's measured framebuffer depth, 10 bits or more per channel
     pub fn init_opengl(
         &self,
@@ -93,16 +99,12 @@ impl Player {
     ) -> Result<(), String> {
         self.g2g.init_opengl(get_proc_address, get_proc_address_ctx);
         self.grok
-            .init_opengl(get_proc_address, get_proc_address_ctx, deep_colour)?;
-        self.render_initialized.store(true, Ordering::SeqCst);
-        Ok(())
+            .init_opengl(get_proc_address, get_proc_address_ctx, deep_colour)
     }
 
     pub fn init_software(&self) -> Result<(), String> {
         self.g2g.init_software();
-        self.grok.init_software()?;
-        self.render_initialized.store(true, Ordering::SeqCst);
-        Ok(())
+        self.grok.init_software()
     }
 
     pub fn set_update_callback<F: Fn() + Send + Sync + 'static>(&self, callback: F) {

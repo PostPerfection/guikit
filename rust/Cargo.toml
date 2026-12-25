@@ -33,6 +33,7 @@ lcms2 = "6"
 [target.'cfg(target_os = "linux")'.dependencies]
 g2g-player = { git = "https://github.com/Glass2GlassHQ/glass2glass.git", features = [
     "alsa",
+    "vulkan-video",
 ] }
 gtk = "0.18"
 async-channel = "2"

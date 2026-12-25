@@ -84,10 +84,36 @@ fn shown_rectangle(
     }
 }
 
+fn gl_entry_points(
+    get_proc_address: GetProcAddressFn,
+    context: *mut c_void,
+) -> impl Fn(&str) -> *const c_void {
+    move |name| {
+        let name = CString::new(name).expect("GL entry point names hold no NUL");
+        // SAFETY: the host's resolver takes its own context pointer and a NUL-terminated name
+        unsafe { get_proc_address(context, name.as_ptr()) as *const c_void }
+    }
+}
+
 impl G2gPlayer {
     pub fn new() -> Self {
+        Self::with_player(Player::default())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) unsafe fn with_gl_decode(
+        get_proc_address: GetProcAddressFn,
+        context: *mut c_void,
+    ) -> Self {
+        // SAFETY: the caller made the GL context current
+        Self::with_player(unsafe {
+            Player::with_gl_decode(gl_entry_points(get_proc_address, context))
+        })
+    }
+
+    fn with_player(player: Player) -> Self {
         G2gPlayer {
-            player: Player::default(),
+            player,
             render: Mutex::new(None),
             software_render: Mutex::new(None),
             loaded: Mutex::new(None),
@@ -104,14 +130,9 @@ impl G2gPlayer {
     }
 
     pub fn init_opengl(&self, get_proc_address: GetProcAddressFn, context: *mut c_void) {
-        let resolve = move |name: &str| {
-            let name = CString::new(name).expect("GL entry point names hold no NUL");
-            // SAFETY: the host's resolver takes its own context pointer and a NUL-terminated name
-            unsafe { get_proc_address(context, name.as_ptr()) as *const c_void }
-        };
         *self.render.lock().unwrap() = Some(RenderOnGlThread(GlRenderContext::new(
             &self.player,
-            resolve,
+            gl_entry_points(get_proc_address, context),
         )));
     }
 
