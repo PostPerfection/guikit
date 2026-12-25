@@ -504,9 +504,9 @@ impl TimelineRenderProgress {
         TimelineRenderProgress {
             frames_rendered: progress.frames_rendered,
             total_frames: progress.total_frames,
-            seconds_left: (progress.frames_rendered > 0).then(|| {
-                elapsed.as_secs_f64() / progress.frames_rendered as f64 * frames_left as f64
-            }),
+            seconds_left: (progress.frames_rendered > 0).then_some(
+                elapsed.as_secs_f64() / progress.frames_rendered as f64 * frames_left as f64,
+            ),
         }
     }
 }
