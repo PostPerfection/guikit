@@ -156,19 +156,11 @@ jobs:
           7z x -y -bso0 ffmpeg.zip
           echo "$(cygpath -w "$PWD/$(ls -d ffmpeg-*win64-gpl-9.1)/bin")" >> "$GITHUB_PATH"
 
-      - name: Setup grok
-        uses: PostPerfection/setup-grok@v1.1.3
-        with:
-          grok-ref: v22.1.0
-
       - name: Check test tools
         shell: bash
         run: |
           ffmpeg -version | head -n 1
           ffprobe -version | head -n 1
-          if [ "$RUNNER_OS" != "Windows" ]; then
-            pkg-config --modversion libgrokj2k
-          fi
 
       - name: Test with coverage (Linux)
         if: runner.os == 'Linux'
