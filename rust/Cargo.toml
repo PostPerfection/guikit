@@ -17,7 +17,7 @@ chrono = "0.4"
 uuid = "1"
 tempfile = "3"
 postkit = { git = "https://github.com/PostPerfection/postkit.git", features = [
-    "grok-ffi",
+    "excalibur",
     "icc",
 ] }
 g2g-player = { git = "https://github.com/Glass2GlassHQ/glass2glass.git", features = [
@@ -77,6 +77,9 @@ windows = { version = "0.61", features = [
     "Win32_System_LibraryLoader",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[profile.dev.package.excalibur]
+opt-level = 3
 
 # bindgen in the ffmpeg-sys-next build script overflows the stack on Windows when unoptimised
 [profile.dev.build-override]
